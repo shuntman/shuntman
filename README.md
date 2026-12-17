@@ -601,6 +601,19 @@ through the Quick Start: it checks that the repository and the machine fit, writ
 the `route` job, and asks before it commits, pushes or runs the installer. On Linux and WSL2 you
 run the installer yourself, since it needs `sudo`.
 
+### How do I install the skill for Claude Code or Codex?
+
+With the [skills](https://github.com/vercel-labs/skills) CLI, which needs Node.js:
+
+```bash
+npx skills add shuntman/shuntman --global --agent claude-code codex
+```
+
+It puts the skill in `~/.agents/skills/shuntman`, where Codex reads it, and links it into
+`~/.claude/skills` for Claude Code. Then ask the agent to set up shuntman. Tested with Claude Code
+2.1 and Codex CLI 0.177 on macOS (December 2026): each lists the `shuntman` skill after the install.
+Other agents are untested.
+
 ### Is it faster than GitHub-hosted runners?
 
 It can be, depending on your machine and your jobs.
