@@ -39,12 +39,20 @@ CLASSIFIERS = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Go",
     "Topic :: Software Development :: Build Tools",
     "Topic :: System :: Distributed Computing",
+]
+KEYWORDS = [
+    "github-actions",
+    "self-hosted-runner",
+    "ci",
+    "continuous-integration",
+    "docker",
+    "homelab",
+    "wsl2",
 ]
 
 
@@ -85,8 +93,7 @@ def wheel(archive, out_dir):
             f"Version: {version}\nSummary: {SUMMARY}\nLicense-Expression: MIT\n",
             "".join(f"License-File: {name}\n" for name in LICENSES),
             "".join(f"Classifier: {name}\n" for name in CLASSIFIERS),
-            "Keywords: github-actions,self-hosted-runner,ci,continuous-integration,docker,homelab,"
-            "wsl2\n",
+            f"Keywords: {','.join(KEYWORDS)}\n",
             "Project-URL: Homepage, https://github.com/shuntman/shuntman\n",
             "Project-URL: Source, https://github.com/shuntman/shuntman\n",
             "Project-URL: Changelog, https://github.com/shuntman/shuntman/releases\n",
