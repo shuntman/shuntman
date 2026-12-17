@@ -1,6 +1,7 @@
 <h1 align="center">
   <img src="docs/img/logo-light.svg#gh-light-mode-only" alt="shuntman" width="433">
-  <img src="docs/img/logo-dark.svg#gh-dark-mode-only" alt="shuntman" width="433">
+  <img src="docs/img/logo-dark.svg#gh-dark-mode-only" alt="shuntman" width="433"><br>
+  <sub>Self-hosted GitHub Actions runners on your own machines</sub>
 </h1>
 
 <p align="center">
