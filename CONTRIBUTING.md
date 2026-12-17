@@ -40,3 +40,26 @@ name, tagger and message against a list that lives in an Actions secret.
 
 - Every `runs-on` is a literal GitHub-hosted label. `hygiene_test.go` enforces it.
 - Pin every action by its full commit SHA and note the version in a trailing comment.
+
+## The plugin directory's branch
+
+Anthropic's plugin directory reads neither the tag nor `main`: it follows the `directory` branch,
+which holds a skill-only plugin (`.claude-plugin/plugin.json`, `.claude-plugin/icon.png`,
+`skills/shuntman/SKILL.md`, `README.md`, `LICENSE`), because the directory takes only Markdown,
+text, JSON, YAML and images from an organization that is not Verified. Once a release is
+published, copy the skill from its tag and set the branch's `version` to the new one, since a
+directory install is offered an update only when it changes:
+
+```sh
+git switch directory
+git checkout vX.Y.Z -- skills/shuntman LICENSE
+# set "version": "X.Y.Z" in .claude-plugin/plugin.json
+claude plugin validate --profile directory --strict .
+git commit -am "chore: skill-only plugin for the Anthropic directory, from vX.Y.Z"
+git push origin directory
+git switch main
+```
+
+The directory scans the new commit within about 6 hours, or at once with **Check for new
+commits** on the plugin's page; if a passing version does not go live by itself, select
+**Publish** there.
