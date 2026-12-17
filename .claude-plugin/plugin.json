@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "shuntman",
+  "displayName": "shuntman",
+  "description": "Teaches your coding agent to set up shuntman, self-hosted GitHub Actions runners for your private repositories on the Macs and Linux machines you already own (Windows through WSL2), with GitHub-hosted runners taking the jobs when none of them is awake. Needs the shuntman pool, which the skill walks you through installing.",
+  "version": "1.0.1",
+  "author": {
+    "name": "shuntman",
+    "url": "https://github.com/shuntman"
+  },
+  "homepage": "https://github.com/shuntman/shuntman",
+  "repository": "https://github.com/shuntman/shuntman",
+  "documentationUrl": "https://github.com/shuntman/shuntman#readme",
+  "supportUrl": "https://github.com/shuntman/shuntman/issues",
+  "privacyPolicyUrl": "https://github.com/shuntman/shuntman/tree/directory#privacy",
+  "license": "MIT",
+  "keywords": [
+    "github-actions",
+    "self-hosted-runners",
+    "ci",
+    "docker"
+  ]
+}
