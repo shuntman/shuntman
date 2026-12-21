@@ -1,6 +1,6 @@
 ---
 name: shuntman
-description: Set up shuntman, a pool of self-hosted GitHub Actions runners on the user's own machines, for a private repository on their personal GitHub account. Use when the user wants to run GitHub Actions jobs on their own Mac (Apple silicon), Linux PC (Ubuntu 24.04, x86_64 or arm64) or Windows PC through WSL2, wants to save hosted Actions minutes on a private repository, or asks to install, check or troubleshoot shuntman. It writes the marker and the route job, runs the installer with the user's consent on macOS (on Linux and WSL2 the user runs it, since it needs sudo), and checks that a job runs on the machine.
+description: Set up shuntman, a pool of self-hosted GitHub Actions runners on the user's own machines, for a private repository on their personal GitHub account. Use when the user wants to run GitHub Actions jobs on their own Mac (Apple silicon), Linux PC (Ubuntu 24.04, x86_64 or arm64) or Windows PC through WSL2, wants to save hosted Actions minutes on a private repository, or asks to install, check or troubleshoot shuntman. It writes the marker and the route job, sends the user to the README's Quick start to install the pool, and checks that a job runs on the machine.
 ---
 
 # Set up shuntman
@@ -18,14 +18,15 @@ If it disagrees with this file, follow the README and tell the user.
 
 ## Rules
 
-- Ask before you run the installer, and before every commit and push to the user's repository.
+- Never clone shuntman or run its installer yourself, not even a dry run: the user installs the pool
+  from the Quick start. Ask before every commit and push to the user's repository.
 - Never type a password, a token or a one-time code. Never run `gh auth token`, and never pass
   `--show-token` to `gh auth status`: the setup never needs the token's value. Never read or print
   the pool's health token (`health-*.token` in the pool's folder) and never call `/healthz` with it;
   use `shuntman status`, which sends it itself.
-- Never run a command with `sudo`. On Linux and WSL2 the user runs the installer in their own
-  terminal, and so every `sudo` command the runbook names (`systemctl`, `hostnamectl`, `chcon`), and
-  every edit of `/etc/wsl.conf` or `.wslconfig`. Show the user the command; do not run it.
+- Never run a command with `sudo`. The user runs every `sudo` command the runbook names
+  (`systemctl`, `hostnamectl`, `chcon`) in their own terminal, and makes every edit of
+  `/etc/wsl.conf` or `.wslconfig`. Show the user the command; do not run it.
 - Never run `./install.sh --uninstall` or `--replace-other-user`, and never delete
   `SHUNTMAN_HB_*` variables, unless the user asks for exactly that.
 - Never put a token or secret in the repository. The setup does not need one.
@@ -186,22 +187,9 @@ That is expected before the pool is installed. If the push is refused, the `gh` 
 
 ## 4. Install the pool
 
-Clone shuntman outside the user's repository and check out the latest release:
-
-```sh
-gh repo clone shuntman/shuntman && cd shuntman
-git checkout "$(gh release view --json tagName --jq .tagName)"
-./install.sh --dry-run
-```
-
-Show the user what the dry run says it will do. The installer verifies the release's build
-provenance with `gh attestation` and checks `gh`, Docker and memory before it replaces anything.
-
-- **macOS:** with the user's consent, run `./install.sh`. It installs a launchd agent for the user;
-  no `sudo`.
-- **Linux and WSL2:** the installer prints the commands it runs with `sudo`. Ask the user to run
-  `./install.sh` in their own terminal, from the same folder. It installs the systemd unit
-  `shuntman`.
+Do not install the pool yourself. Ask the user to install it on this machine by following the
+Quick start at <https://github.com/shuntman/shuntman#quick-start>, in their own terminal, and wait
+until they say it is done. Then ask what the installer printed.
 
 Check: the output names the machine and its slots, the verified release, and ends with the pool
 answering on `http://127.0.0.1:8737/healthz`. A first start that is not ready within a minute is

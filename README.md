@@ -8,15 +8,14 @@ skips them. The project lives at [shuntman/shuntman](https://github.com/shuntman
 
 This plugin holds one Agent Skill,
 [`skills/shuntman/SKILL.md`](skills/shuntman/SKILL.md). It has your agent check that the
-repository and the machine fit, write the marker and the `route` job, run the installer with your
-consent on macOS, and check that a job runs on the machine. It asks before every commit and push to
+repository and the machine fit, write the marker and the `route` job, send you to the Quick start to
+install the pool, and check that a job runs on the machine. It asks before every commit and push to
 your repository.
 
 ## It needs the shuntman pool
 
-The skill drives `gh`, Docker and the shuntman pool. The pool is installed by the project's
-`install.sh`, which the skill runs on macOS once you agree; on Linux and WSL2 it needs `sudo`, so
-you run it yourself:
+The skill drives `gh`, Docker and the shuntman pool. The skill does not install the pool: you
+install it yourself with the project's `install.sh`, which needs `sudo` on Linux and WSL2:
 
 ```sh
 gh repo clone shuntman/shuntman && cd shuntman
