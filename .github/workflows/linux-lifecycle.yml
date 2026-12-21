@@ -36,8 +36,11 @@ jobs:
           cat > "$RUNNER_TEMP/lib.sh" <<'EOF'
           prop() { systemctl show shuntman -p "$1" --value; }
           inactive() { [ "$(systemctl is-active shuntman)" = inactive ]; }
+          # A pool can start and be killed in the same second. Mark the last
+          # unit entry before each action so its wait cannot reuse an old log.
+          cursor() { sudo journalctl -q -u shuntman -n 1 -o json | jq -er '.__CURSOR'; }
           # grep without -q: an early exit would fail the pipe under pipefail.
-          logs_has() { sudo journalctl -q -u shuntman -o cat --since "@$1" | grep "$2" > /dev/null; }
+          logs_has() { sudo journalctl -q -u shuntman -o cat ${1:+--after-cursor="$1"} | grep "$2" > /dev/null; }
           # /healthz answers as soon as the port is bound, before the pool has
           # read Docker or built the runner image; this line comes after both.
           started() { logs_has "$1" 'msg="pool starting"'; }
@@ -71,28 +74,28 @@ jobs:
           got="$(systemctl show shuntman -p Restart,RestartUSec,KillMode,TimeoutStopUSec,User,Type | sort)"
           want="$(printf '%s\n' KillMode=mixed Restart=on-failure RestartUSec=30s TimeoutStopUSec=45min Type=exec "User=$(id -un)" | sort)"
           [ "$got" = "$want" ] || { echo "::error::the unit is not the spec's:"; echo "$got"; exit 1; }
-          wait_for 300 started 0
+          wait_for 300 started ''
           rc=0; out="$(~/.local/share/shuntman/bin/shuntman status)" || rc=$?
           echo "$out"
           if [ "$rc" -gt 1 ] || ! grep 'docker ok' <<< "$out" > /dev/null; then echo "::error::shuntman status exited $rc"; exit 1; fi
       - name: A SIGKILL is restarted
         run: |
           . "$RUNNER_TEMP/lib.sh"
-          t="$(date +%s)"; n="$(prop NRestarts)"
+          before="$(cursor)"; n="$(prop NRestarts)"
           sudo systemctl kill -s KILL shuntman
           wait_for 90 sh -c "[ \"\$(systemctl show shuntman -p NRestarts --value)\" -gt $n ]"
-          wait_for 120 started "$t"
+          wait_for 120 started "$before"
           record "after SIGKILL: NRestarts $(prop NRestarts)"
       - name: An exit 1 (Docker stopped) is restarted
         run: |
           . "$RUNNER_TEMP/lib.sh"
-          t="$(date +%s)"; n="$(prop NRestarts)"
+          before="$(cursor)"; n="$(prop NRestarts)"
           sudo systemctl stop docker.socket docker
-          wait_for 180 logs_has "$t" 'docker did not answer 3 pings'
+          wait_for 180 logs_has "$before" 'docker did not answer 3 pings'
           wait_for 60 sh -c "[ \"\$(systemctl show shuntman -p NRestarts --value)\" -gt $n ]"
-          t="$(date +%s)"
+          before="$(cursor)"
           sudo systemctl start docker
-          wait_for 180 started "$t"
+          wait_for 180 started "$before"
           record "after Docker stopped: NRestarts $(prop NRestarts)"
       - name: A clean exit is not restarted
         run: |
@@ -101,11 +104,11 @@ jobs:
           python3 -c 'import socket, time; s = socket.socket(); s.bind(("127.0.0.1", 8737)); s.listen(); time.sleep(900)' &
           holder=$!
           wait_for 10 sh -c "ss -ltn 'sport = :8737' | grep -q 8737"
-          t="$(date +%s)"
+          before="$(cursor)"
           sudo systemctl start shuntman
           wait_for 60 inactive
           [ "$(prop Result)" = success ] || { echo "::error::Result=$(prop Result)"; exit 1; }
-          logs_has "$t" 'already running'
+          logs_has "$before" 'already running'
           n="$(prop NRestarts)"
           sleep 90
           if ! inactive || [ "$(prop NRestarts)" != "$n" ]; then
@@ -113,16 +116,16 @@ jobs:
           fi
           record "after a clean exit: NRestarts $n, still $(systemctl is-active shuntman) 90 s later"
           kill "$holder"; wait "$holder" || true
-          t="$(date +%s)"
+          before="$(cursor)"
           sudo systemctl start shuntman
-          wait_for 120 started "$t"
+          wait_for 120 started "$before"
       - name: A stop drains and stays stopped
         run: |
           . "$RUNNER_TEMP/lib.sh"
-          t="$(date +%s)"
+          before="$(cursor)"
           sudo systemctl stop shuntman
           inactive
-          logs_has "$t" 'msg=drained'
+          logs_has "$before" 'msg=drained'
           sleep 60
           inactive
       - name: Uninstall
