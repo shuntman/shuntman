@@ -55,7 +55,8 @@ func (s *Supervisor) watchQueued(ctx context.Context) {
 func (s *Supervisor) checkQueued(ctx context.Context, pr *project) {
 	clock := s.deps.Clock
 	now := clock.Now()
-	free := pr.slots.Free() > 0 && !pr.building.Load() // a building base takes no job (capacity)
+	// A building base, or a project an earlier Mac holds back, takes no job (capacity).
+	free := pr.slots.Free() > 0 && !pr.building.Load() && !pr.spillHeld.Load()
 	pr.mu.Lock()
 	sc, ready := pr.scaler, pr.up && !pr.draining && !pr.failed
 	pr.mu.Unlock()

@@ -35,13 +35,24 @@ const admitsEvery, admitsFresh = 15 * time.Second, 60 * time.Second
 
 // readAdmits reads robosled's mem.admits_mib every admitsEvery until life
 // ends, and asks capacities to look again. A failed read keeps the last value,
-// which counts until it is admitsFresh old.
+// which counts until it is admitsFresh old, and is logged when the reads start
+// or stop failing.
 func (s *Supervisor) readAdmits(life context.Context) {
+	failing := false
 	for {
-		if mib, err := admit.AdmitsMiB(life, s.deps.Robosled); err == nil {
+		mib, err := admit.AdmitsMiB(life, s.deps.Robosled)
+		if err == nil {
 			s.mu.Lock()
 			s.admitsMiB, s.admitsAt = mib, s.deps.Clock.Now()
 			s.mu.Unlock()
+		}
+		if (err != nil) != failing && life.Err() == nil {
+			failing = err != nil
+			if failing {
+				s.log.Warn("reading robosled's status failed; its memory soon stops capping the free slots", "error", err.Error())
+			} else {
+				s.log.Info("reading robosled's status again")
+			}
 		}
 		s.requestCapacity()
 		select {

@@ -12,6 +12,9 @@ import (
 	"sync"
 )
 
+// exitWithdrawn is robosled's exit status after a Withdraw.
+const exitWithdrawn = 130
+
 // line is the hold's protocol line.
 type line struct {
 	Hold       *string `json:"hold"`
@@ -21,19 +24,26 @@ type line struct {
 // proc is a request running as a child process.
 type proc struct {
 	cmd       *exec.Cmd
+	stderr    *tail
+	log       *slog.Logger
 	stdin     io.WriteCloser
 	admitted  chan Grant
 	done      chan int
 	closeOnce sync.Once
 }
 
-// StartProc starts `path args...` in the pool's environment. The first line
-// on the child's stdout is the grant; the child's stderr goes to the default
-// logger at debug. The request ends by Withdraw or Close, so that robosled can
-// withdraw its ticket.
-func StartProc(path string, args []string) (Proc, error) {
+// StartProc returns a Config.Start that runs `path args...` in the pool's
+// environment. The first line on the child's stdout is the grant; the end of
+// its stderr is logged when it fails before one. The request ends by Withdraw
+// or Close, so that robosled can withdraw its ticket.
+func StartProc(log *slog.Logger) func(path string, args []string) (Proc, error) {
+	return func(path string, args []string) (Proc, error) { return startProc(log, path, args) }
+}
+
+func startProc(log *slog.Logger, path string, args []string) (Proc, error) {
 	cmd := exec.Command(path, args...)
-	cmd.Stderr = &debugWriter{log: slog.Default().With(slog.String("child", "robosled"))}
+	stderr := &tail{}
+	cmd.Stderr = stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -45,7 +55,7 @@ func StartProc(path string, args []string) (Proc, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &proc{cmd: cmd, stdin: stdin, admitted: make(chan Grant, 1), done: make(chan int, 1)}
+	p := &proc{cmd: cmd, stderr: stderr, log: log, stdin: stdin, admitted: make(chan Grant, 1), done: make(chan int, 1)}
 	go p.run(stdout)
 	return p, nil
 }
@@ -54,8 +64,10 @@ func StartProc(path string, args []string) (Proc, error) {
 func (p *proc) run(stdout io.Reader) {
 	r := bufio.NewReader(stdout)
 	text, err := r.ReadString('\n')
+	granted := false
 	if err == nil {
-		if g, ok := parseGrant(text); ok {
+		var g Grant
+		if g, granted = parseGrant(text); granted {
 			p.admitted <- g
 		} else {
 			// Not the hold's line: end the hold rather than hold room for a
@@ -73,6 +85,10 @@ func (p *proc) run(stdout io.Reader) {
 		status = 0
 	case errors.As(err, &exit):
 		status = exit.ExitCode()
+	}
+	// Not after a Withdraw, which ends 130, or by the signal itself (-1).
+	if !granted && status > 0 && status != exitWithdrawn && len(p.stderr.b) > 0 {
+		p.log.Warn("robosled refused a request", slog.Int("status", status), slog.String("stderr", strings.TrimSpace(string(p.stderr.b))))
 	}
 	p.done <- status
 }
@@ -98,12 +114,11 @@ func (p *proc) Withdraw() { _ = p.cmd.Process.Signal(os.Interrupt) }
 // Close closes the hold's stdin.
 func (p *proc) Close() { p.closeOnce.Do(func() { _ = p.stdin.Close() }) }
 
-// debugWriter logs each write at debug.
-type debugWriter struct{ log *slog.Logger }
+// tail keeps the last KiB written to it.
+type tail struct{ b []byte }
 
-func (w *debugWriter) Write(b []byte) (int, error) {
-	if s := strings.TrimSpace(string(b)); s != "" {
-		w.log.Debug(s)
-	}
+func (t *tail) Write(b []byte) (int, error) {
+	t.b = append(t.b, b...)
+	t.b = t.b[max(len(t.b)-1024, 0):]
 	return len(b), nil
 }

@@ -470,7 +470,7 @@ func New(cfg Config, deps Deps) *Supervisor {
 		}
 	}
 	if s.deps.AdmitStart == nil {
-		s.deps.AdmitStart = admit.StartProc
+		s.deps.AdmitStart = admit.StartProc(s.log)
 	}
 	return s
 }
@@ -916,7 +916,8 @@ func (s *Supervisor) startLocked(life context.Context, p discovery.Project, dock
 	s.projects[pr.key] = pr
 	pr.log.Info("serving the project")
 	s.goLocked(pr.run, true)
-	s.goLocked(pr.spill, !docker)
+	// No earlier Mac holds back a probe, whose jobs only this one can take.
+	s.goLocked(pr.spill, !docker && !s.cfg.Probe)
 }
 
 func (s *Supervisor) drainLocked(life context.Context, pr *project, deadline time.Time) {

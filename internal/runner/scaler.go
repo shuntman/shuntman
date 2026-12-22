@@ -366,35 +366,38 @@ func (s *Scaler) wake(ctx context.Context, name string) {
 	}
 }
 
-// stop removes a parked runner's container or VM, retrying every wakeRetry
-// while the runner is held and the scaler neither drains nor aborts, then
-// releases it (its slot and its hold) whatever the removal did.
+// stop removes a parked runner's container or VM and releases it (its slot and
+// its hold), retrying every wakeRetry while the removal fails. The first
+// failure is logged. At Abort the runner stays held: it may still run, and
+// the drain deals with the runners left.
 func (s *Scaler) stop(name, why string) {
 	s.log.Warn(why, slog.String("runner", name))
-	for {
+	for failed := false; s.holds(name); failed = true {
 		ctx, cancel := context.WithTimeout(context.Background(), reapTimeout)
 		err := RemoveContainer(ctx, s.docker, name)
 		cancel()
-		if err == nil || !s.stillStopping(name) {
-			break
+		if err == nil {
+			s.log.Info("parked runner removed", slog.String("runner", name))
+			s.release(name, false)
+			return
 		}
-		s.log.Warn("removing a parked runner", slog.String("runner", name), slog.String("error", err.Error()))
+		if !failed {
+			s.log.Warn("removing a parked runner; retrying until it succeeds", slog.String("runner", name), slog.String("error", err.Error()))
+		}
 		select {
 		case <-s.abort.Done():
+			return
 		case <-s.clock.After(wakeRetry):
-			continue
 		}
-		break
 	}
-	s.release(name, false)
 }
 
-// stillStopping reports whether a failed stop of name should try again.
-func (s *Scaler) stillStopping(name string) bool {
+// holds reports whether the runner still holds its slot.
+func (s *Scaler) holds(name string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, held := s.runners[name]
-	return held && !s.draining && s.abort.Err() == nil
+	return held
 }
 
 // launch mints the runner's JIT configuration and starts its container,

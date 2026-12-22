@@ -1,13 +1,16 @@
 package admit
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -399,6 +402,39 @@ func TestUsageExitLatchesUnbudgeted(t *testing.T) {
 	}
 }
 
+// A child that closes stdout without a grant and stays alive holds nobody:
+// the runner's end, Stop and GiveUp still end Bind, and the child is
+// withdrawn. Mutation: waiting for the child's exit alone turns it red.
+func TestAChildThatNeverGrantsNorExitsIsWithdrawn(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		end  func(*rig, context.CancelFunc)
+		want bool
+	}{
+		{"the runner ended", func(_ *rig, cancel context.CancelFunc) { cancel() }, false},
+		{"Stop", func(r *rig, _ context.CancelFunc) { r.gate.Stop() }, true},
+		{"GiveUp", func(r *rig, _ context.CancelFunc) { r.giveUp <- time.Time{} }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			got := r.bind(ctx, "r1")
+			p := r.robosled.next(t)
+			close(p.admitted)
+			stillWaiting(t, got)
+			go c.end(r, cancel)
+			if v := answer(t, got); v != c.want {
+				t.Fatalf("Bind = %v, want %v", v, c.want)
+			}
+			if w, _ := p.counts(); w != 1 {
+				t.Fatalf("withdrawn %d times, want 1", w)
+			}
+			p.done <- 130
+		})
+	}
+}
+
 // Mutation: returning false on a start error turns it red.
 func TestStartFailureIsUnbudgeted(t *testing.T) {
 	for _, c := range []struct {
@@ -432,6 +468,10 @@ func TestLatchClearsOnNewBinary(t *testing.T) {
 	}
 	if err := os.WriteFile(r.path, []byte("v2, a newer robosled"), 0o755); err != nil {
 		t.Fatal(err)
+	}
+	// The health sees the change itself, before any runner asks.
+	if h := r.gate.Health(); h.State != "idle" || h.Reason != "" {
+		t.Fatalf("health = %+v after the binary changed, want idle", h)
 	}
 	if !r.gate.Budgeted() {
 		t.Fatal("Budgeted() = false after the binary changed")
@@ -551,6 +591,8 @@ func TestHealthPrecedence(t *testing.T) {
 }
 
 func TestStartProcReadsTheLine(t *testing.T) {
+	var logs bytes.Buffer // read only after a child's Done
+	log := slog.New(slog.NewTextHandler(&logs, nil))
 	dir := t.TempDir()
 	script := func(name, body string) string {
 		p := filepath.Join(dir, name)
@@ -559,8 +601,8 @@ func TestStartProcReadsTheLine(t *testing.T) {
 		}
 		return p
 	}
-	hold := script("hold", `echo '{"hold":"h-1","unbudgeted":""}'; cat >/dev/null`)
-	p, err := StartProc(hold, []string{"run", "--", "/x/pool", "hold"})
+	hold := script("hold", `echo a note >&2; echo '{"hold":"h-1","unbudgeted":""}'; cat >/dev/null`)
+	p, err := StartProc(log)(hold, []string{"run", "--", "/x/pool", "hold"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -586,9 +628,12 @@ func TestStartProcReadsTheLine(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the hold did not end within 5s of Close")
 	}
+	if logs.Len() != 0 {
+		t.Fatalf("an admitted request logged %q", logs.String())
+	}
 
-	old := script("old", "exit 64")
-	p, err = StartProc(old, nil)
+	old := script("old", "echo 'unknown flag: --age' >&2; exit 64")
+	p, err = StartProc(log)(old, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,6 +647,10 @@ func TestStartProcReadsTheLine(t *testing.T) {
 	}
 	if s := <-p.Done(); s != 64 {
 		t.Fatalf("exit %d, want 64", s)
+	}
+	// robosled's own reason reaches the pool's log. Mutation: dropping stderr.
+	if l := logs.String(); !strings.Contains(l, "level=WARN") || !strings.Contains(l, "unknown flag: --age") || !strings.Contains(l, "status=64") {
+		t.Fatalf("a refused request logged %q, want robosled's message", l)
 	}
 }
 
