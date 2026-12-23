@@ -46,11 +46,10 @@ Status: 1.x, one maintainer. Jobs have run on Apple silicon with Docker Desktop 
   the minute. Here the jobs run on your machines, and GitHub's runners take only the jobs that arrive
   while none of them is serving, plus the short `route` job of every run.
 - **CI still runs when your machines sleep, with no secret.** Each machine writes a heartbeat into a
-  repository variable, and a `route` job reads it to choose the machines' label or a hosted one. The
-  usual selector, runner-fallback-action, chooses from the runners the REST API lists, with a token
+  repository variable, and a `route` job reads it to choose the machines' label or a hosted one. A
+  selector such as runner-fallback-action chooses from the runners the REST API lists, with a token
   that can read the repository's runners
-  ([Compared with](#compared-with-other-self-hosted-runner-tools)). For a scale-set pool like this
-  one, that API lists no runner while the pool is idle, and a runner with no labels while one is up.
+  ([Compared with](#compared-with-other-self-hosted-runner-tools)).
 - **A job gets a throwaway container, not your machine.** A plain self-hosted runner runs jobs as your
   user, with your files and your Docker. Here each job runs in a fresh container that is removed
   when it ends, as a non-root user, with no Docker socket and no host folders.
@@ -495,12 +494,8 @@ the last valid cap staying in force, and reported (`config invalid`); the runboo
 macOS only. Where robosled is installed
 ([runbook](docs/runbook.md#robosled)), each job's runner takes its job at once and
 parks before the first step until robosled admits its memory; `shuntman status` shows the parked runners
-(`robosled: parked 1, held 0`). That needs a robosled whose `robosled run` accepts `--age`; with an
-older one the pool runs as it does without robosled, and `shuntman status` says so under each class:
-`robosled: off, jobs run without the memory budget: the installed robosled is too old for the budget (robosled-too-old)`.
-robosled also reports `mem.admits_mib`, which caps the free slots the heartbeat
-reports; without it the heartbeat reports the pool's own free slots.
-Without robosled the jobs run at once.
+(`robosled: parked 1, held 0`), and the heartbeat reports no more free slots than robosled has memory
+for. Without robosled, or with one that refuses the pool's request, the jobs run at once.
 
 
 ## Status

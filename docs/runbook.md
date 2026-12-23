@@ -320,8 +320,8 @@ instead, which drains it first.
 2. Docker Desktop > Settings > General: tick "Start Docker Desktop when you sign in".
 3. `gh auth login --scopes repo,workflow,read:org`, as the account that owns the repositories.
 4. Run the installer.
-5. Check [`/healthz`](#health-and-logs-1) and, within two minutes, the `SHUNTMAN_HB_<MACHINE>` variable
-   in a served repository.
+5. Check that `shuntman status` shows the projects healthy, which a first image build or pull can
+   delay, and, within two minutes of that, the `SHUNTMAN_HB_<MACHINE>` variable in a served repository.
 
 Two Macs whose names agree in their first 12 letters and digits collide on the same scale set; the
 second one exits with a terminal error. Give one of them another `LocalHostName`.
@@ -349,8 +349,8 @@ does not tie it to one architecture.
    Engine may lack, and which is slow. So build from a Dockerfile, which each machine builds for
    itself, or exclude the repository.
 2. **Install** the pool on the new machine (see [Linux and WSL2](#linux-and-wsl2)).
-3. **Check** on any machine, within two minutes, that `shuntman status --machines` shows the new one
-   fresh in `k of k` repositories (see [The fleet](#the-fleet)).
+3. **Check** on any machine, within two minutes of the new one's projects being healthy, that
+   `shuntman status --machines` shows it fresh in `k of k` repositories (see [The fleet](#the-fleet)).
 
 ## Changing slots
 
@@ -426,10 +426,8 @@ What you see and do:
 - **After the block is removed** the pool stops the class but keeps its base (about 10 GiB) and its key
   file. To reclaim them: `limactl unprotect shuntman-docker-base-main-<identity>`, `limactl delete
   shuntman-docker-base-main-<identity>`, and delete `docker-base-<identity>.key`.
-- **robosled:** where a robosled [new enough](#robosled) is installed, each VM is cloned and booted as
-  soon as GitHub assigns the job, and parks before the job's first step until robosled admits it;
-  `shuntman status` adds a `robosled:` line under the class (see [robosled](#robosled)). A base build takes
-  its VM slot without asking robosled.
+- **robosled:** where it is installed, each VM parks before the job's first step until robosled admits
+  it (see [robosled](#robosled)). A base build takes its VM slot without asking robosled.
 
 ## robosled
 
@@ -438,14 +436,7 @@ once and then **parks** before the job's first step until robosled admits the jo
 container's share for the container class, the VM's memory for the
 [docker class](#the-docker-class).
 
-Parking needs a robosled whose `robosled run` accepts `--age`. With an older robosled the pool runs as
-it does without robosled: the first request that robosled rejects turns the budget off and wakes any
-job parked until then, no job waits for robosled after it, and `shuntman status` shows, under each
-class, `robosled: off, jobs run without the memory budget: the installed robosled is too old for the
-budget (robosled-too-old)`. Capping the free slots needs `mem.admits_mib` in `robosled status --json`,
-which robosled reports (see **The free slots** below). Replacing the robosled
-binary at the path the pool found at start with one new enough turns the budget on without a
-restart; a robosled installed at another path needs one (see **Where the pool looks** and
+Without robosled the jobs run at once, and so they do with one that refuses the pool's request (see
 **Unbudgeted** below).
 
 - **Where the pool looks.** Once, at start, in this order: `~/.local/bin/robosled`,
@@ -464,7 +455,8 @@ restart; a robosled installed at another path needs one (see **Where the pool lo
   `shuntman status` shows `robosled: parked 1, held 0`.
 - **The wake.** Once robosled admits the job, the pool writes the marker from the host: a Docker exec
   of `park.sh --wake` in the container, or `limactl shell <vm> -- sudo -u runner -H park.sh --wake`.
-  Each call has a 10-second timeout and its output is discarded. A failed call is retried every 5
+  Each call has a 10-second timeout, which a hung `limactl` can overrun by 10 more, and its output is
+  discarded. A failed call is retried every 5
   seconds; after 2 minutes of failures the pool logs it and stops the runner (removes the container or
   deletes the VM), so the job fails visibly instead of holding its room. A removal that fails is
   logged once and retried every 5 seconds until it succeeds, and the runner keeps its slot until then; a
@@ -508,7 +500,6 @@ The stated limits:
    robosled's measured headroom counts it. A job never admitted holds its slot for up to 6 hours.
 2. A parked job renews its lock at GitHub like a running one, and a runner bug (actions/runner#4635)
    can abandon a job when a renewal fails; the longer the park, the larger that exposure.
-3. A hold whose runner found no job still counts as a robosled run.
 
 ## A repository is not served
 

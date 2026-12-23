@@ -96,11 +96,11 @@ before a repository commits the block.**
   is checked before each build and each clone, against what the VMs already running use: the 15 GiB is a
   floor for each VM started, not room kept for the ones running. The job stays queued; the pool never moves
   it elsewhere.
-- A docker VM parks for robosled. Where a [robosled](runbook.md#robosled) new enough for it is installed,
-  the VM is cloned and booted as soon as GitHub assigns the job, and its runner takes the job and waits
+- A docker VM parks for robosled. Where [robosled](runbook.md#robosled) is installed, the VM is
+  cloned and booted as soon as GitHub assigns the job, and its runner takes the job and waits
   before the first step until robosled admits the VM's memory less what the parked VM holds (`4864M`
   for 6 GiB), under the label `<identity>:docker-vm`; the pool then wakes it with `limactl shell`. The
-  room is given back when the runner exits. Without robosled, or with an older one, the VMs run at once, as before.
+  room is given back when the runner exits.
 - A docker runner has no container: the Docker die events, the reconcile and the start-up sweep of
   containers never release or remove it. Its clone's end is its exit; an idle one beyond the assigned
   jobs, or one left at the drain bound, is removed by deleting its clone.

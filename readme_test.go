@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -52,9 +53,43 @@ func TestDocsReadmeQuotesRouteMessages(t *testing.T) {
 	}
 }
 
-// routeAnnotations runs route/route.sh for one case and returns the ::notice
-// and ::warning lines of its standard output.
-func routeAnnotations(t *testing.T, hostedLabel, now, varsJSON string) []string {
+// docs/routing.md lists every annotation as a template. Each must be what
+// route.sh prints, with <a> the architecture and a space, or nothing.
+func TestDocsRoutingQuotesEveryAnnotation(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("docs", "routing.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	templates := regexp.MustCompile(`(?m)^::(?:notice|warning) .*<a>.*$`).FindAllString(string(b), -1)
+	const now, stale, future = "1000000", `{"SHUNTMAN_HB_EXAMPLEMACBO":"848800 4 0 arm64"}`, `{"SHUNTMAN_HB_EXAMPLEMACBO":"1000100 4 0 arm64"}`
+	for _, arch := range []string{"", "arm64"} {
+		a, local := "", "alpha-local"
+		if arch != "" {
+			a, local = arch+" ", local+"-"+arch
+		}
+		var got, want []string
+		for _, c := range []struct{ fallback, vars string }{
+			{"hosted", `{}`}, {"hosted", stale}, {"hosted", future}, {"wait", `{}`}, {"skip", `{}`},
+		} {
+			got = append(got, routeAnnotations(t, "ubuntu-24.04", now, c.vars, "ARCH="+arch, "FALLBACK="+c.fallback)...)
+		}
+		for _, l := range templates {
+			label := "ubuntu-24.04"
+			if strings.Contains(l, "jobs wait") {
+				label = local
+			}
+			want = append(want, strings.NewReplacer("<a>", a, "<label>", label).Replace(l))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("arch %q: route.sh prints\n%s\ndocs/routing.md lists\n%s", arch, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}
+
+// routeAnnotations runs route/route.sh for one case, with env beside the
+// usual inputs, and returns the ::notice and ::warning lines of its standard
+// output.
+func routeAnnotations(t *testing.T, hostedLabel, now, varsJSON string, env ...string) []string {
 	t.Helper()
 	script, err := filepath.Abs(filepath.Join("route", "route.sh"))
 	if err != nil {
@@ -83,6 +118,7 @@ func routeAnnotations(t *testing.T, hostedLabel, now, varsJSON string) []string 
 		"VARS_JSON=" + varsJSON,
 		"GITHUB_OUTPUT=" + out,
 	}
+	cmd.Env = append(cmd.Env, env...)
 	stdout, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("route.sh: %v", err)
