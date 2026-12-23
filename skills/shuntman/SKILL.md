@@ -52,7 +52,8 @@ Ask the user, or check, and stop if any answer is no:
    supported: stop.
 3. **The jobs do not need Docker.** A job container has no Docker socket, so `services:`, a job
    `container:`, Docker container actions and `docker build` do not work. Keep such jobs on
-   GitHub-hosted runners. On macOS they can use the docker class instead:
+   GitHub-hosted runners. The docker class is available on macOS. Linux and WSL2 support with
+   Lima, QEMU and writable `/dev/kvm` is new and untested on real hosts:
    <https://github.com/shuntman/shuntman/blob/main/docs/docker-class.md>.
 4. **The jobs are Linux jobs.** They run in the machine's architecture: arm64 on Apple silicon,
    usually amd64 on Linux and WSL2. macOS and Windows jobs stay on GitHub-hosted runners.

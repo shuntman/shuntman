@@ -95,7 +95,10 @@ repository; its header has the details.
 
 ## Residual risk: host services are reachable from jobs
 
-What a job on the pool's network reaches of its host depends on the setup:
+A docker-class VM on Linux uses Lima user-mode networking. The guest can reach host loopback
+through `192.168.5.2`, so authenticate or isolate local services before enabling that class.
+
+What a container job on the pool's network reaches of its host depends on the setup:
 
 - **macOS with Docker Desktop.** `ExtraHosts` points the two host names `host.docker.internal` and
   `gateway.docker.internal` at the container's own loopback, so those names do not lead to the Mac.
@@ -147,23 +150,26 @@ references and the names of stuck jobs go only to a request that carries the poo
 The pool writes a new random token at each start to `health-<port>.token` (mode 0600) in
 `~/Library/Application Support/shuntman` on macOS and `~/.local/share/shuntman` on Linux,
 which `shuntman status` reads and no job can. On Linux, and under WSL2 with NAT networking, with rootful
-Docker Engine a job cannot reach `/healthz` at all. The redaction remains for the setups where it
-can: a Mac, Docker Desktop's WSL backend, and, untested, WSL2's mirrored networking.
+Docker Engine a container job cannot reach `/healthz` at all. The redaction remains for the setups
+where a job can: a Mac, Docker Desktop's WSL backend, docker-class Lima VMs on Linux and WSL2, and,
+untested, WSL2's mirrored networking.
 
 `/healthz` also shows a top-level `jobs` object: the cap on jobs from the settings file (`max`) and,
 while that file is invalid, the error class `config`. It never names the file's path or the error's
 text.
 
 A docker-class job ([docs/docker-class.md](docs/docker-class.md)) is root inside its own throwaway
-Lima VM, which holds no other runner, no pool credentials and no host mounts. It reaches the same: Lima's user-mode gateway `192.168.5.2` (`host.lima.internal`) leads to the Mac's
-loopback. Measured with Lima 2.3.0 (`vz`, `--plain`): from the VM, a listener bound to `127.0.0.1`
-on the Mac, one bound to `0.0.0.0`, and a Docker Desktop port published on `127.0.0.1` all
-answered. The other direction is closed: in plain mode a port opened inside the VM is not forwarded
-to the Mac. A firewall inside the VM would not count, since the job is root there. Lima itself
-forwards a port on the Mac's loopback to the VM's SSH (how the pool runs the runner), so a local
-process holding Lima's key could open a shell in a job VM. With `[docker] vms` above 1, a job VM can
-reach another VM's SSH forward on the Mac's loopback the same way; it is key-authenticated, and no VM
-holds Lima's key. No guest port is forwarded.
+Lima VM, which holds no other runner, no pool credentials and no host mounts. On both macOS and
+Linux/WSL2, Lima's user-mode gateway `192.168.5.2` (`host.lima.internal`) leads to the host's
+loopback, so a docker-class job on Linux can reach `/healthz` and other host loopback listeners even
+though Linux container jobs cannot. Measured on macOS with Lima 2.3.0 (`vz`, `--plain`): from the VM,
+a listener bound to `127.0.0.1` on the host, one bound to `0.0.0.0`, and a Docker Desktop port
+published on `127.0.0.1` all answered. The other direction is closed: in plain mode a port opened
+inside the VM is not forwarded to the host. A firewall inside the VM would not count, since the job
+is root there. Lima itself forwards a port on the host's loopback to the VM's SSH (how the pool runs
+the runner), so a local process holding Lima's key could open a shell in a job VM. With `[docker] vms`
+above 1, a job VM can reach another VM's SSH forward on the host's loopback the same way; it is
+key-authenticated, and no VM holds Lima's key. No guest port is forwarded.
 
 ## Residual risk: no disk cap
 
