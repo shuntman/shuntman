@@ -831,7 +831,7 @@ uninstall_tail() {
     warn "no binary at $BIN; skipping the heartbeat cleanup (the variables go stale within five minutes)"
   fi
   act "remove $2" remove_files
-  say "left in place: $3 and your settings, if any, in $HOME/.config/shuntman"
+  say "left in place, each if there is one: $3, the health token in $SUPPORT_DIR, the Docker images shuntman/runner and shuntman-job/*, the Docker network shuntman-main, the docker class's base VMs (limactl list) and your settings, if any, in $HOME/.config/shuntman"
 }
 
 main() {

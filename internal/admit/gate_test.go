@@ -133,6 +133,7 @@ type rig struct {
 	clock    *fakeClock
 	path     string
 	giveUp   chan time.Time // every Bind's GiveUp timer
+	noGrant  chan time.Time // every Bind's noGrantGrace timer
 }
 
 // newRig builds a gate whose robosled is a file in a temporary directory.
@@ -142,7 +143,7 @@ func newRig(t *testing.T) *rig {
 	if err := os.WriteFile(path, []byte("v1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{robosled: newFakeRobosled(), clock: &fakeClock{t: time.Unix(1_800_000_000, 0)}, path: path, giveUp: make(chan time.Time)}
+	r := &rig{robosled: newFakeRobosled(), clock: &fakeClock{t: time.Unix(1_800_000_000, 0)}, path: path, giveUp: make(chan time.Time), noGrant: make(chan time.Time)}
 	r.gate = New(Config{
 		Robosled: path,
 		Label:    "alpha:docker-vm",
@@ -151,10 +152,13 @@ func newRig(t *testing.T) *rig {
 		Start:    r.robosled.start,
 		Clock:    r.clock.now,
 		After: func(d time.Duration) <-chan time.Time {
-			if d != GiveUp {
-				panic(d)
+			switch d {
+			case GiveUp:
+				return r.giveUp
+			case noGrantGrace:
+				return r.noGrant
 			}
-			return r.giveUp
+			panic(d)
 		},
 	})
 	return r
@@ -405,7 +409,8 @@ func TestUsageExitLatchesUnbudgeted(t *testing.T) {
 }
 
 // A child that closes stdout without a grant and stays alive holds nobody:
-// the runner's end, Stop and GiveUp still end Bind, and the child is
+// the runner's end, Stop and GiveUp still end Bind, and past noGrantGrace the
+// runner is woken without the budget, which the log says. The child is
 // withdrawn. Mutation: waiting for the child's exit alone turns it red.
 func TestAChildThatNeverGrantsNorExitsIsWithdrawn(t *testing.T) {
 	for _, c := range []struct {
@@ -416,9 +421,12 @@ func TestAChildThatNeverGrantsNorExitsIsWithdrawn(t *testing.T) {
 		{"the runner ended", func(_ *rig, cancel context.CancelFunc) { cancel() }, false},
 		{"Stop", func(r *rig, _ context.CancelFunc) { r.gate.Stop() }, true},
 		{"GiveUp", func(r *rig, _ context.CancelFunc) { r.giveUp <- time.Time{} }, false},
+		{"the grace", func(r *rig, _ context.CancelFunc) { r.noGrant <- time.Time{} }, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
+			var logs bytes.Buffer // read only after Bind
+			r.gate.log = slog.New(slog.NewTextHandler(&logs, nil))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			got := r.bind(ctx, "r1")
@@ -431,6 +439,9 @@ func TestAChildThatNeverGrantsNorExitsIsWithdrawn(t *testing.T) {
 			}
 			if w, _ := p.counts(); w != 1 {
 				t.Fatalf("withdrawn %d times, want 1", w)
+			}
+			if c.name == "the grace" && (r.gate.Health().LastUnbudgeted != "no grant" || !strings.Contains(logs.String(), "reason=\"no grant\"")) {
+				t.Fatalf("health %+v, logged %q; want the reason in both", r.gate.Health(), logs.String())
 			}
 			p.done <- 130
 		})

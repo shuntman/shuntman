@@ -29,6 +29,10 @@ import (
 // and the runner stopped (Bind returns false), never woken.
 const GiveUp = 360 * time.Minute
 
+// noGrantGrace is how long a request that can no longer be granted has to end
+// by itself; past it the runner is woken without the budget.
+const noGrantGrace = 30 * time.Second
+
 // exitUsage is robosled's exit status for a command line it does not accept:
 // a robosled older than the flags the gate passes.
 const exitUsage = 64
@@ -215,16 +219,21 @@ func (g *Gate) Bind(ctx context.Context, runner string, queued time.Time) bool {
 	}()
 	giveUp := g.after(GiveUp)
 	admitted := p.Admitted()
-	var ended <-chan int // set once no grant can come
+	var ended <-chan int         // set once no grant can come
+	var noGrant <-chan time.Time // then too: the child's time to end by itself
 	for {
 		select {
 		case grant, ok := <-admitted:
 			if ok {
 				return g.admitted(ctx, runner, p, grant)
 			}
-			admitted, ended = nil, p.Done()
+			admitted, ended, noGrant = nil, p.Done(), g.after(noGrantGrace)
 		case status := <-ended:
 			return g.endedFirst(runner, status)
+		case <-noGrant:
+			g.abandon(p)
+			g.unbudgeted(runner, "no grant")
+			return true
 		case <-ctx.Done():
 			g.abandon(p)
 			return false
@@ -272,17 +281,21 @@ func (g *Gate) admitted(ctx context.Context, runner string, p Proc, grant Grant)
 // ticket) wakes this runner without the budget. Either way it is woken.
 func (g *Gate) endedFirst(runner string, status int) bool {
 	if status == exitUsage {
-		g.latch(ReasonTooOld, fmt.Errorf("robosled exited %d: it does not accept the flags the pool passes", status))
+		g.latch(ReasonTooOld, fmt.Errorf("robosled exited %d: it refused the pool's request", status))
 		return true
 	}
-	reason := fmt.Sprintf("exit %d", status)
-	g.log.Warn("the robosled request ended before it was admitted; waking the runner without the budget",
+	g.unbudgeted(runner, fmt.Sprintf("exit %d", status))
+	return true
+}
+
+// unbudgeted records a runner woken without the budget, and why.
+func (g *Gate) unbudgeted(runner, reason string) {
+	g.log.Warn("the robosled request was not admitted; waking the runner without the budget",
 		slog.String("runner", runner), slog.String("reason", reason))
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.held[runner] = &held{unbudgeted: reason}
 	g.lastUnbg = reason
-	return true
 }
 
 // abandon withdraws a request nobody waits for any more, and closes the hold

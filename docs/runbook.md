@@ -190,8 +190,8 @@ unloads the agent and waits until launchd has let go of it, then runs `shuntman 
 variables are never touched), then removes the plist and the binary. The order matters: the heartbeat
 dies with the process, so a variable deleted before the pool is gone could be written again. Workflows
 fall back to hosted runners within five minutes, since a heartbeat is fresh for no longer than that.
-Logs, the cache and the Docker images stay; delete them by hand if you want the space back. The
-settings file stays too.
+Logs, the cache, the health token, the Docker images and network, the docker class's base VMs and the
+settings file stay, as the last line says; delete them by hand if you want the space back.
 
 The pool deletes its scale sets while it drains. If it was not running when you uninstalled, or its
 drain hit the bound, a scale set can be left: check each served repository's Settings > Actions >
@@ -475,8 +475,8 @@ Without robosled the jobs run at once, and so they do with one that refuses the 
   which the pool withdraws the request and stops the runner, never waking it. GitHub's `timeout-minutes`
   counts the parked time but does not end the park.
 - **Unbudgeted.** A runner is woken without the budget, and the rest stays as it is, when the request
-  ended before it was admitted (`exit 70`, `exit 75` for a cancelled ticket) or robosled granted it
-  outside the budget; `shuntman status` shows `robosled: parked 0, held 1, unbudgeted 1 (exit 75)`. Three
+  ended before it was admitted (`exit 70`, `exit 75` for a cancelled ticket), closed its output
+  without a grant and lived on for 30 seconds (`no grant`), or robosled granted it outside the budget; `shuntman status` shows `robosled: parked 0, held 1, unbudgeted 1 (exit 75)`. Three
   causes turn the budget off for the whole class and wake every parked runner: no robosled found or the
   found one could not be run (`not-installed`), any other failure to start it (`start`), and a robosled
   that rejects these flags (`robosled-too-old`). Runners then start unparked, as without
@@ -565,6 +565,7 @@ The fields:
 | `vm_slots`, `vm_in_use` | the docker class's VM slots, `[docker] vms` (1 unless set) after the cap on jobs, and those in use ([docs/docker-class.md](docker-class.md)) |
 | `docker` | whether Docker answers |
 | `login` | `false` while the last read of the token from `gh` failed (see [Install](#install)); `/healthz` answers 503 then too |
+| `starting` | `true` until the pool has read Docker and prepared the runner image: `machine`, the slots and `docker` are not known before; absent otherwise |
 | `probe` | whether this is a probe run |
 | `jobs` | the cap on jobs: `max` (0: none) and `error`, `config` while the settings file is invalid, absent otherwise (see [Limiting concurrent jobs](#limiting-concurrent-jobs)) |
 | `projects` | one entry per project: `repo`, `identity`, `image`, `healthy`, a `reason` and its `class` (`starting`, `draining`, `setup`, `down`, `image`, `preflight`, `vm` or `runners`) when not healthy, `docker_class` on [the docker class](#the-docker-class)'s entry and `not_installed` on such an entry on a Mac without Lima (healthy: it takes no docker jobs), `stuck` when a job is queued that GitHub does not offer the pool (see [A job stays queued on a free pool](#a-job-stays-queued-on-a-free-pool)), and `robosled` on an entry with a robosled gate once the class is set up (see [robosled](#robosled)): its `state` (`idle`, `parked`, `held`, or `unbudgeted` while the budget is off, with the `reason`; the `reason` is `hold-lost` while a held runner's hold has ended before the runner), `parked` and `held` (runners parked for robosled and runners admitted), and `unbudgeted` and `last_unbudgeted` (the runners running without the budget and the last reason) |
@@ -629,7 +630,8 @@ OLDMAC        arm64  stale, 2d 3h ago  2      -     0 of 6
 The command makes one discovery pass and one variables read per served repository. A repository it
 could not read is named on stderr, the rest is shown, and the exit status is 1. `--json` prints
 `{"machines": [...], "errors": [...]}`: per machine `machine`, `arch`, `epoch`, `fresh`, `slots`,
-`free` (null when not fresh), `fresh_in` and `of`, and per error `repo` and `error`.
+`free` (null when not fresh), `fresh_in` and `of`, and per error `repo` (empty when
+the repositories could not be listed at all) and `error`.
 
 ## CI went hosted
 
@@ -656,6 +658,7 @@ no machine has a fresh heartbeat, so the question is why this one did not.
      `launchctl print gui/$(id -u)/io.github.shuntman` and the end of `shuntman.log` (Linux and WSL2:
      `systemctl status shuntman` and `journalctl -u shuntman`, see [Health and logs](#health-and-logs));
      a line starting `terminal:` names a cause the pool will not retry (see [Install](#install)).
+   - `is starting`: the pool has not read Docker or prepared the runner image yet; the log has its progress.
    - `docker down`: Docker does not answer. No heartbeat is written until it does.
    - Healthy, but the log has `heartbeat write failed` with `Client.Timeout exceeded` or
      `i/o timeout`: the pool could not reach GitHub within 30 seconds.

@@ -114,6 +114,11 @@ func formatStatus(s supervisor.Snapshot, goos string) string {
 	if !s.Login {
 		login = "lost"
 	}
+	if s.Starting {
+		fmt.Fprintf(&b, "pool %s (%s) is starting: it has not read Docker or prepared the runner image yet, login %s\n",
+			clean(s.Version), clean(s.Commit), login)
+		return b.String()
+	}
 	fmt.Fprintf(&b, "pool %s (%s) on %s: docker %s, login %s, %d slots, %d in use",
 		clean(s.Version), clean(s.Commit), clean(s.Machine), docker, login, s.Slots, s.InUse)
 	if s.Jobs.Max > 0 {
@@ -162,7 +167,7 @@ func formatStatus(s supervisor.Snapshot, goos string) string {
 // offReasons words the reasons a robosled gate turns off. The reason itself
 // follows in parentheses, as /healthz carries it.
 var offReasons = map[string]string{
-	admit.ReasonTooOld:       "the installed robosled is too old for the budget",
+	admit.ReasonTooOld:       "robosled refused the pool's request; the pool's log has its message",
 	admit.ReasonNotInstalled: "no robosled was found, or it could not be run",
 	admit.ReasonStart:        "robosled could not be started",
 }

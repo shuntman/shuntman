@@ -129,6 +129,20 @@ func TestStatusShowsTheJobsCap(t *testing.T) {
 	}
 }
 
+// A pool that has not read Docker yet does not blame it, and names a lost
+// login, which it may wait for. Mutation: printing the unread fields.
+func TestStatusOfAStartingPool(t *testing.T) {
+	for login, want := range map[bool]string{
+		true:  "pool v9.9.9 (abc1234) is starting: it has not read Docker or prepared the runner image yet, login ok\n",
+		false: "pool v9.9.9 (abc1234) is starting: it has not read Docker or prepared the runner image yet, login lost\n",
+	} {
+		svc, _ := statusServices(http.StatusServiceUnavailable, supervisor.Snapshot{Version: "v9.9.9", Commit: "abc1234", Login: login, Starting: true}, nil)
+		if code, stdout, _ := do(t, svc, "status"); code != exitError || stdout != want {
+			t.Errorf("exit %d, stdout %q; want 1 and %q", code, stdout, want)
+		}
+	}
+}
+
 func TestStatusUnhealthyExitsOne(t *testing.T) {
 	snap := statusFixture()
 	snap.Docker = false
@@ -369,7 +383,7 @@ func TestStatusShowsRobosled(t *testing.T) {
 		"  example/alpha (docker)  healthy\n    robosled: parked 2, held 3\n" +
 		"  example/beta (docker)   healthy\n    robosled: parked 0, held 1, unbudgeted 1 (timeout)\n" +
 		"  example/gamma (docker)  healthy\n    robosled: off, jobs run without the memory budget: no robosled was found, or it could not be run (not-installed)\n" +
-		"  example/delta           healthy\n    robosled: off, jobs run without the memory budget: the installed robosled is too old for the budget (robosled-too-old)\n" +
+		"  example/delta           healthy\n    robosled: off, jobs run without the memory budget: robosled refused the pool's request; the pool's log has its message (robosled-too-old)\n" +
 		"  example/epsilon         healthy\n    robosled: off, jobs run without the memory budget: robosled could not be started (start)\n" +
 		"  example/omega           healthy\n    robosled: off, jobs run without the memory budget (unknown)\n"
 	if !strings.Contains(stdout, want) {

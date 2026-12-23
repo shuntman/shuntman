@@ -20,6 +20,7 @@ type fakeRepo struct {
 
 type fakeSource struct {
 	repos map[string]fakeRepo
+	err   error // the listing's
 }
 
 func (s *fakeSource) ListPrivateOwnedRepos(context.Context) ([]github.Repo, error) {
@@ -27,7 +28,7 @@ func (s *fakeSource) ListPrivateOwnedRepos(context.Context) ([]github.Repo, erro
 	for full, r := range s.repos {
 		out = append(out, github.Repo{FullName: full, Name: full[len("example/"):], DefaultBranch: "main", Private: r.private})
 	}
-	return out, nil
+	return out, s.err
 }
 
 func (s *fakeSource) Repo(_ context.Context, full string) (github.Repo, error) {
