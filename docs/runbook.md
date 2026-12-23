@@ -139,7 +139,8 @@ its drain ends and is not restarted, so run the installer again after it has exi
 log). A run started while the pool still drains only waits for it: it never signals a draining pool
 twice. If anything fails after the old
 pool was stopped, or the installer is interrupted then, it says
-`the old pool is stopped and the new one is not running`; run it again.
+`the old pool is stopped and the new one is not running`, or, during the wait,
+`the old pool goes on draining`; run it again.
 
 The drain is bounded at 40 minutes, which is not above every job timeout a served repository may
 set. A job still running at the bound is stopped (its container is removed) on an upgrade or an
