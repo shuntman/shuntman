@@ -1327,14 +1327,14 @@ func TestAdmitsReadFailureDoesNotLatch(t *testing.T) {
 	if p, _ := h.health(alphaRepo); p.Robosled.State == "unbudgeted" {
 		t.Fatalf("latched: %+v", *p.Robosled)
 	}
-	// Dozens of reads failed: one line for each cause says why the cap is off,
+	// Dozens of reads failed, for two causes: one line says why the cap is off,
 	// and one that it is back.
 	set("not json")
-	h.eventually("the new cause logged", func() bool { return h.logged("invalid character") })
+	time.Sleep(300 * time.Millisecond) // 30 s of the pool's
 	set(roomy)
 	h.eventually("the recovery logged", func() bool { return h.logged("reading robosled's status again") })
-	if l := h.linesWith("reading robosled's status failed"); len(l) != 2 || !strings.Contains(l[0], "mem.admits_mib") {
-		t.Fatalf("failure lines %q, want one for each cause", l)
+	if l := h.linesWith("reading robosled's status failed"); len(l) != 1 || !strings.Contains(l[0], "mem.admits_mib") {
+		t.Fatalf("failure lines %q, want one with its cause", l)
 	}
 }
 

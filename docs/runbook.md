@@ -139,7 +139,7 @@ its drain ends and is not restarted, so run the installer again after it has exi
 log). A run started while the pool still drains only waits for it: it never signals a draining pool
 twice. If anything fails after the old
 pool was stopped, or the installer is interrupted then, it says
-`the old pool is stopped and the new one is not running`, or, during the wait,
+`no pool is running here`, or, during the wait,
 `the old pool goes on draining`; run it again.
 
 The drain is bounded at 40 minutes, which is not above every job timeout a served repository may
@@ -460,7 +460,7 @@ Without robosled the jobs run at once, and so they do with one that refuses the 
   discarded. A failed call is retried every 5
   seconds; after 2 minutes of failures the pool logs it and stops the runner (removes the container or
   deletes the VM), so the job fails visibly instead of holding its room. A removal that fails is
-  logged once and retried every 5 seconds until it succeeds, and the runner keeps its slot until then; a
+  logged at first and then once an hour, and retried every 5 seconds until it succeeds, and the runner keeps its slot until then; a
   drain tries once more at its bound. `shuntman hold` keeps the room until the runner exits.
 - **What ends a park.** The admission; `robosled start <id>` (a forced start) or `robosled cancel <id>`,
   which wakes the runner without the budget; the run cancelled on GitHub, which ends the runner after
@@ -484,7 +484,8 @@ Without robosled the jobs run at once, and so they do with one that refuses the 
 - **The free slots.** Every 15 seconds the pool reads `robosled status --json`; the heartbeat's free
   slots are then no more than robosled's `admits_mib` holds container jobs. A failed read, a status
   without `admits_mib` included, keeps the last value for 60 seconds, then
-  falls back to the free slots alone; `shuntman.log` has one warning when the reads start failing.
+  falls back to the free slots alone; `shuntman.log` warns when the reads start failing, and
+  once an hour while they do.
 - **A stopped or restarted pool.** A drain wakes every parked runner, to run without the budget. A
   started pool cancels, by id, the waiting requests a previous pool left under its labels, and wakes
   each surviving container launched parked, once; those run without the budget, as every survivor

@@ -45,6 +45,27 @@ const (
 	WakeTimeout           = 10 * time.Second
 )
 
+// FailureLog says when to log a failure that a loop keeps retrying: at first,
+// then once an hour. It never compares the errors, whose text may hold another
+// program's timestamp. The zero value has seen no failure.
+type FailureLog struct{ next time.Time }
+
+// Failed reports whether to log a failure at now.
+func (l *FailureLog) Failed(now time.Time) bool {
+	if now.Before(l.next) {
+		return false
+	}
+	l.next = now.Add(time.Hour)
+	return true
+}
+
+// Recovered reports whether a success ends a failure, and forgets it.
+func (l *FailureLog) Recovered() bool {
+	failing := !l.next.IsZero()
+	l.next = time.Time{}
+	return failing
+}
+
 // JITSource mints a runner's JIT configuration. *scaleset.Client satisfies it.
 type JITSource interface {
 	GenerateJitRunnerConfig(ctx context.Context, setting *scaleset.RunnerScaleSetJitRunnerSetting, scaleSetID int) (*scaleset.RunnerScaleSetJitRunnerConfig, error)
@@ -368,12 +389,13 @@ func (s *Scaler) wake(ctx context.Context, name string) {
 }
 
 // stop removes a parked runner's container or VM and releases it (its slot and
-// its hold), retrying every wakeRetry while the removal fails. Each new
-// cause is logged once. At Abort the runner stays held: it may still run, and
+// its hold), retrying every wakeRetry while the removal fails. The
+// failure is logged as FailureLog says. At Abort the runner stays held: it may still run, and
 // the drain deals with the runners left.
 func (s *Scaler) stop(name, why string) {
 	s.log.Warn(why, slog.String("runner", name))
-	for cause := ""; s.holds(name); {
+	var failures FailureLog
+	for s.holds(name) {
 		ctx, cancel := context.WithTimeout(context.Background(), reapTimeout)
 		err := RemoveContainer(ctx, s.docker, name)
 		cancel()
@@ -382,9 +404,8 @@ func (s *Scaler) stop(name, why string) {
 			s.release(name, false)
 			return
 		}
-		if err.Error() != cause {
-			cause = err.Error()
-			s.log.Warn("removing a parked runner; retrying until it succeeds", slog.String("runner", name), slog.String("error", cause))
+		if failures.Failed(s.clock.Now()) {
+			s.log.Warn("removing a parked runner; retrying until it succeeds", slog.String("runner", name), slog.String("error", err.Error()))
 		}
 		select {
 		case <-s.abort.Done():
