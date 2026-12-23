@@ -70,7 +70,7 @@ func (g *Gate) trim(ctx context.Context, runner, hold string) {
 	recovered := err == nil && g.trims.Recovered()
 	g.mu.Unlock()
 	if recovered {
-		g.log.Info("lowering a runner's reservation works again")
+		g.log.Info("robosled takes the requests to lower a runner's reservation again")
 	}
 	if failed {
 		g.log.Warn("lowering the runner's reservation failed; it keeps its full size until the runner ends",

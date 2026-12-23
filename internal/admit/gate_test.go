@@ -134,6 +134,9 @@ type rig struct {
 	path     string
 	giveUp   chan time.Time // every Bind's GiveUp timer
 	noGrant  chan time.Time // every Bind's noGrantGrace timer
+
+	mu     sync.Mutex
+	timers []time.Duration // every timer asked for, in order
 }
 
 // newRig builds a gate whose robosled is a file in a temporary directory.
@@ -152,6 +155,9 @@ func newRig(t *testing.T) *rig {
 		Start:    r.robosled.start,
 		Clock:    r.clock.now,
 		After: func(d time.Duration) <-chan time.Time {
+			r.mu.Lock()
+			r.timers = append(r.timers, d)
+			r.mu.Unlock()
 			switch d {
 			case GiveUp:
 				return r.giveUp
@@ -162,6 +168,13 @@ func newRig(t *testing.T) *rig {
 		},
 	})
 	return r
+}
+
+// asked reports whether exactly the timers want were asked for.
+func (r *rig) asked(want ...time.Duration) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Equal(r.timers, want)
 }
 
 // bind runs Bind in the background; its answer arrives on the channel.
@@ -389,10 +402,15 @@ func TestFailedRequestRunsUnbudgeted(t *testing.T) {
 // turns it red.
 func TestUsageExitLatchesUnbudgeted(t *testing.T) {
 	r := newRig(t)
+	var logs bytes.Buffer // read only after Bind
+	r.gate.log = slog.New(slog.NewTextHandler(&logs, nil))
 	got := r.bind(context.Background(), "r1")
 	r.robosled.next(t).end(64)
 	if !answer(t, got) {
 		t.Fatal("Bind = false after exit 64")
+	}
+	if !strings.Contains(logs.String(), "robosled exited 64: it refused the pool's request") {
+		t.Fatalf("logged %q, want the refusal and no guess at its cause", logs.String())
 	}
 	if r.gate.Budgeted() {
 		t.Fatal("Budgeted() = true after exit 64")
@@ -431,8 +449,17 @@ func TestAChildThatNeverGrantsNorExitsIsWithdrawn(t *testing.T) {
 			defer cancel()
 			got := r.bind(ctx, "r1")
 			p := r.robosled.next(t)
+			// A request that waits has its 6 hours alone; the 30 seconds start
+			// once no grant can come, and the 6 hours do not start again.
+			stillWaiting(t, got)
+			if !r.asked(6 * time.Hour) {
+				t.Fatal("a request that waits has another timer than its 6 hours")
+			}
 			close(p.admitted)
 			stillWaiting(t, got)
+			if !r.asked(6*time.Hour, 30*time.Second) {
+				t.Fatal("once no grant can come, want 30 seconds more and the same 6 hours")
+			}
 			go c.end(r, cancel)
 			if v := answer(t, got); v != c.want {
 				t.Fatalf("Bind = %v, want %v", v, c.want)
@@ -614,7 +641,7 @@ func TestStartProcReadsTheLine(t *testing.T) {
 		}
 		return p
 	}
-	hold := script("hold", `echo a note >&2; echo '{"hold":"h-1","unbudgeted":""}'; cat >/dev/null`)
+	hold := script("hold", `echo a note >&2; echo '{"hold":"h-1","unbudgeted":""}'; cat >/dev/null; exit 3`)
 	p, err := StartProc(log)(hold, []string{"run", "--", "/x/pool", "hold"})
 	if err != nil {
 		t.Fatal(err)
@@ -635,8 +662,8 @@ func TestStartProcReadsTheLine(t *testing.T) {
 	p.Close()
 	select {
 	case s := <-p.Done():
-		if s != 0 {
-			t.Fatalf("exit %d after Close, want 0", s)
+		if s != 3 {
+			t.Fatalf("exit %d after Close, want the command's 3", s)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the hold did not end within 5s of Close")

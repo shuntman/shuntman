@@ -218,10 +218,10 @@ The binary is not on the `PATH`:
 - macOS: `"$HOME/Library/Application Support/shuntman/bin/shuntman" status`
 - Linux and WSL2: `~/.local/share/shuntman/bin/shuntman status`
 
-Run it until the repository reads `healthy`. Right after the install it reads `unhealthy: starting`
-while the runner is downloaded (about 190 MB) and the image is built; that can take several minutes.
-Exit code 0 means the pool is up, 1 that it answers 503 (Docker down or the `gh` login lost), 3 that
-nothing answers.
+Run it until the repository reads `healthy`. Right after the install the pool `is starting` while the
+runner is downloaded (about 190 MB), then the repository reads `unhealthy: starting` while its image
+is built; that can take several minutes. Exit code 0 means the pool is up, 1 that it answers 503
+(still starting, Docker down or the `gh` login lost), 3 that nothing answers.
 
 Then, within two minutes, `gh variable list --repo OWNER/NAME` shows `SHUNTMAN_HB_<MACHINE>`.
 

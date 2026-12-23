@@ -140,7 +140,8 @@ log). A run started while the pool still drains only waits for it: it never sign
 twice. If anything fails after the old
 pool was stopped, or the installer is interrupted then, it says
 `no pool is running here`, or, during the wait,
-`the old pool goes on draining`; run it again.
+`the old pool goes on draining`; run it again. Interrupted while something still answers on the
+pool's address, it says neither: that may be the old pool or another one.
 
 The drain is bounded at 40 minutes, which is not above every job timeout a served repository may
 set. A job still running at the bound is stopped (its container is removed) on an upgrade or an
@@ -479,7 +480,7 @@ Without robosled the jobs run at once, and so they do with one that refuses the 
   without a grant and lived on for 30 seconds (`no grant`), or robosled granted it outside the budget; `shuntman status` shows `robosled: parked 0, held 1, unbudgeted 1 (exit 75)`. Three
   causes turn the budget off for the whole class and wake every parked runner: no robosled found or the
   found one could not be run (`not-installed`), any other failure to start it (`start`), and a robosled
-  that rejects these flags (`robosled-too-old`). Runners then start unparked, as without
+  that refuses the request's command line: a flag, a size or a label (`robosled-too-old`). Runners then start unparked, as without
   robosled; `shuntman status` shows `robosled: off, jobs run without the memory budget:` with the cause in
   words and the reason in parentheses, and `/healthz` shows `"state":"unbudgeted"` with the reason.
   `shuntman.log` has one error line for each class that turns it off, `robosled is off`, with the reason.
