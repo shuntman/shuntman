@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -166,8 +167,8 @@ func cmdFleet(ctx context.Context, asJSON bool, stdout, stderr io.Writer, svc se
 		out.Errors = append(out.Errors, e)
 		_, _ = fmt.Fprintf(stderr, "shuntman: %s: %s\n", e.Repo, e.Error)
 	}
-	for _, r := range slices.Sorted(slices.Values(res.Errored)) {
-		fail(r, "discovery could not read its marker or check its visibility; not shown")
+	for _, r := range slices.Sorted(maps.Keys(res.Errored)) { // discovery's warning named it on stderr
+		out.Errors = append(out.Errors, fleetError{Repo: clean(r), Error: clean(res.Errored[r].Error())})
 	}
 	projects := slices.SortedFunc(slices.Values(res.Projects), func(a, b discovery.Project) int { return strings.Compare(a.Repo, b.Repo) })
 	var repos []fleetRepo

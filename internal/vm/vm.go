@@ -377,22 +377,29 @@ func (b *Backend) Wake(ctx context.Context, runner string) error {
 }
 
 // Remove deletes runner's clone, running or not, within DeleteTimeout: for a reap, an abort or a drain.
+// The caller, which may retry, logs a failure.
 func (b *Backend) Remove(ctx context.Context, runner string) error {
 	job, err := b.JobName(runner)
 	if err != nil {
 		return err
 	}
-	return b.remove(ctx, job)
+	return b.delete(ctx, job)
 }
 
+// remove is delete with its failure logged.
 func (b *Backend) remove(ctx context.Context, name string) error {
+	err := b.delete(ctx, name)
+	if err != nil {
+		b.logf("deleting a docker VM failed", "vm", name, "error", err.Error())
+	}
+	return err
+}
+
+func (b *Backend) delete(ctx context.Context, name string) error {
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(b.DeleteTimeout, DefaultDeleteTimeout))
 	defer cancel()
-	if _, err := b.Lima.Run(ctx, nil, "delete", "--force", name); err != nil {
-		b.logf("deleting a docker VM failed", "vm", name, "error", err.Error())
-		return err
-	}
-	return nil
+	_, err := b.Lima.Run(ctx, nil, "delete", "--force", name)
+	return err
 }
 
 // Sweep cleans what a killed pool of this instance left behind: it deletes every job clone and unfinished

@@ -17,13 +17,10 @@ type holdLine struct {
 // pool closes its stdin: the room stays held while the runner runs. Nothing
 // else goes to stdout.
 func hold(env func(string) string, stdin io.Reader, stdout io.Writer) int {
-	b, err := json.Marshal(holdLine{
+	b, _ := json.Marshal(holdLine{
 		Hold:       env("ROBOSLED_HOLD"),
 		Unbudgeted: env("ROBOSLED_UNBUDGETED"),
 	})
-	if err != nil {
-		return exitError
-	}
 	if _, err := fmt.Fprintf(stdout, "%s\n", b); err != nil {
 		return exitError
 	}

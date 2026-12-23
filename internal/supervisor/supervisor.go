@@ -868,14 +868,10 @@ func (s *Supervisor) discover(ctx, life context.Context) bool {
 		want[p.Repo] = true
 		want[p.Repo+dockerKey] = s.servesDocker(p)
 	}
-	errored := map[string]bool{}
-	for _, r := range res.Errored {
-		errored[r] = true
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, pr := range s.projects {
-		if want[key] || errored[pr.repo] || pr.isDraining() {
+		if want[key] || res.Errored[pr.repo] != nil || pr.isDraining() {
 			continue
 		}
 		pr.log.Info("the project left discovery; draining")

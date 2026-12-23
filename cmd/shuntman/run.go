@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"slices"
@@ -321,7 +322,7 @@ func cmdForget(ctx context.Context, args []string, stdout, stderr io.Writer, svc
 	}
 	// A repository discovery could not judge just now may still hold the
 	// variable; deleting what is already gone is not an error.
-	repos := slices.Clone(res.Errored)
+	repos := slices.Collect(maps.Keys(res.Errored))
 	for _, p := range res.Projects {
 		repos = append(repos, p.Repo)
 	}

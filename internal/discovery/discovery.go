@@ -282,6 +282,8 @@ const cacheMaxAge = time.Hour
 // account's shared REST budget. A failed read is never kept. The visibility
 // re-check is not cached: it runs every pass for every repository with a
 // marker, so a served repository turned public is caught by the next pass.
+// Entries are never pruned: one whose repository or branch is gone is not asked
+// for again, and there are at most as many as the account had of both.
 type Cache struct {
 	now     func() time.Time
 	entries map[cacheKey]cacheEntry
@@ -332,13 +334,14 @@ func (c *Cache) readMarker(ctx context.Context, src Source, repo, ref, branch st
 
 // Result is one discovery pass. Projects are the repositories to serve.
 // Errored are the repositories (owner/name) that were skipped only because a
-// call about them failed (the marker read or the visibility re-check);
+// call about them failed (the marker read or the visibility re-check), with
+// that error;
 // whether they still qualify is unknown, so a caller keeps whatever it does
 // with them unchanged. A repository skipped for a known reason (gone, public,
 // no marker, an invalid marker) is in neither list.
 type Result struct {
 	Projects []Project
-	Errored  []string
+	Errored  map[string]error
 }
 
 // Discover lists the private repositories the account owns and returns the
@@ -356,7 +359,7 @@ func Discover(ctx context.Context, src Source, opt Options, log *slog.Logger) (R
 	if err != nil {
 		return Result{}, fmt.Errorf("listing private repositories: %w", err)
 	}
-	var res Result
+	res := Result{Errored: map[string]error{}}
 	seen := map[string]string{} // identity -> repo
 	only := false
 	for _, r := range listed {
@@ -383,7 +386,7 @@ func Discover(ctx context.Context, src Source, opt Options, log *slog.Logger) (R
 			raw, err := opt.Cache.readMarker(ctx, src, r.FullName, ref, branch, r.PushedAt)
 			if err != nil {
 				log.Warn("skipping repository: the marker could not be read", "repo", r.FullName, "ref", ref, "reason", err.Error())
-				res.Errored = append(res.Errored, r.FullName)
+				res.Errored[r.FullName] = err
 				return nil, false
 			}
 			if raw == nil {
@@ -404,7 +407,7 @@ func Discover(ctx context.Context, src Source, opt Options, log *slog.Logger) (R
 		if err != nil {
 			// One repository's failure never costs the others their place.
 			log.Warn("skipping repository: the visibility re-check failed", "repo", r.FullName, "reason", err.Error())
-			res.Errored = append(res.Errored, r.FullName)
+			res.Errored[r.FullName] = err
 			continue
 		}
 		if !cur.Private {

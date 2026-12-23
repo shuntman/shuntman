@@ -697,8 +697,8 @@ func TestParkedGiveUpStopsTheRunner(t *testing.T) {
 }
 
 // A stop whose removal fails retries until it succeeds, while the scaler
-// drains too, then frees the slot and closes the hold. The failure is logged
-// once. Mutation: a single try leaves the slot and no Unbind, or one remove.
+// drains too, then frees the slot and closes the hold. Each new cause is
+// logged once. Mutation: a single try leaves the slot and no Unbind, or one remove.
 func TestFailedStopRetriesTheRemoval(t *testing.T) {
 	for _, drain := range []bool{false, true} {
 		a, w := newFakeAdmit(), &fakeWaker{}
@@ -714,6 +714,9 @@ func TestFailedStopRetriesTheRemoval(t *testing.T) {
 			defer mu.Unlock()
 			if fails > 0 {
 				fails--
+				if fails == 0 {
+					return errors.New("removal in progress")
+				}
 				return errors.New("daemon unavailable")
 			}
 			return nil
@@ -729,8 +732,10 @@ func TestFailedStopRetriesTheRemoval(t *testing.T) {
 		if got := h.docker.removed(); len(got) != 4 || !slices.Equal(a.unbound(), []string{name}) {
 			t.Fatalf("drain %v: removes %v, unbound %v; want 4 removes of %s and its Unbind", drain, got, a.unbound(), name)
 		}
-		if n := strings.Count(logs.String(), "daemon unavailable"); n != 1 {
-			t.Fatalf("drain %v: the failed removal was logged %d times, want once", drain, n)
+		for _, cause := range []string{"daemon unavailable", "removal in progress"} {
+			if n := strings.Count(logs.String(), cause); n != 1 {
+				t.Fatalf("drain %v: %q was logged %d times, want once", drain, cause, n)
+			}
 		}
 	}
 }

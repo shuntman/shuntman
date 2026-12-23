@@ -3,7 +3,6 @@ package supervisor
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/moby/moby/api/types/container"
 
@@ -71,7 +70,7 @@ func (s *Supervisor) sweep(ctx context.Context) error {
 // wakeSurvivor lets a survivor launched parked go, once, without a retry: its
 // request went with the previous pool, so it runs without the budget.
 func (s *Supervisor) wakeSurvivor(ctx context.Context, id, name string) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, runner.WakeTimeout)
 	defer cancel()
 	if err := (runner.ContainerWaker{Docker: s.deps.Docker}).Wake(ctx, id); err != nil {
 		s.log.Warn("waking a parked runner of the previous run", "runner", name, "error", err.Error())

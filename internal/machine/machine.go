@@ -203,10 +203,7 @@ func Detect(ctx context.Context, host Host, info func(ctx context.Context) (Fing
 // LocalName is the machine name alone, from the host name. A command that
 // needs no Docker, such as removing this machine's heartbeat variable, uses it.
 func LocalName(ctx context.Context) (string, error) {
-	host := Linux // WSL names itself as Linux does
-	if runtime.GOOS == "darwin" {
-		host = Darwin
-	}
+	host, _ := HostOf(runtime.GOOS) // WSL, which an error leaves undecided, names itself as Linux does
 	return localName(ctx, host, realSys)
 }
 
@@ -257,7 +254,7 @@ func detect(ctx context.Context, host Host, sys sys, info func(ctx context.Conte
 
 // ownerKey keys the hash of /etc/machine-id: machine-id(5) asks that the id
 // is never used as it is, but hashed with a fixed, application-specific key.
-var ownerKey = []byte("shuntman session owner")
+const ownerKey = "shuntman session owner"
 
 // ownerOf is the session owner: on a Mac from the platform UUID (Owner),
 // elsewhere name plus the first 8 hex of HMAC-SHA256(ownerKey, machine id).
@@ -281,7 +278,7 @@ func ownerOf(ctx context.Context, host Host, sys sys, name string) (string, erro
 	if id == "" {
 		return "", errors.New("reading /etc/machine-id: the file is empty")
 	}
-	mac := hmac.New(sha256.New, ownerKey)
+	mac := hmac.New(sha256.New, []byte(ownerKey))
 	mac.Write([]byte(id))
 	return name + "-" + hex.EncodeToString(mac.Sum(nil))[:8], nil
 }

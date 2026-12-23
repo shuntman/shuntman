@@ -38,10 +38,11 @@ var (
 )
 
 // A failed wake is retried every wakeRetry; past wakeGiveUp the runner is
-// stopped, so its hold closes and its job fails visibly.
+// stopped, so its hold closes and its job fails visibly. WakeTimeout bounds one
+// call.
 const (
 	wakeRetry, wakeGiveUp = 5 * time.Second, 2 * time.Minute
-	wakeTimeout           = 10 * time.Second
+	WakeTimeout           = 10 * time.Second
 )
 
 // JITSource mints a runner's JIT configuration. *scaleset.Client satisfies it.
@@ -348,7 +349,7 @@ func (s *Scaler) park(name string, queued time.Time) {
 func (s *Scaler) wake(ctx context.Context, name string) {
 	began := s.clock.Now()
 	for {
-		call, cancel := context.WithTimeout(ctx, wakeTimeout)
+		call, cancel := context.WithTimeout(ctx, WakeTimeout)
 		err := s.waker.Wake(call, name)
 		cancel()
 		switch {
@@ -367,12 +368,12 @@ func (s *Scaler) wake(ctx context.Context, name string) {
 }
 
 // stop removes a parked runner's container or VM and releases it (its slot and
-// its hold), retrying every wakeRetry while the removal fails. The first
-// failure is logged. At Abort the runner stays held: it may still run, and
+// its hold), retrying every wakeRetry while the removal fails. Each new
+// cause is logged once. At Abort the runner stays held: it may still run, and
 // the drain deals with the runners left.
 func (s *Scaler) stop(name, why string) {
 	s.log.Warn(why, slog.String("runner", name))
-	for failed := false; s.holds(name); failed = true {
+	for cause := ""; s.holds(name); {
 		ctx, cancel := context.WithTimeout(context.Background(), reapTimeout)
 		err := RemoveContainer(ctx, s.docker, name)
 		cancel()
@@ -381,8 +382,9 @@ func (s *Scaler) stop(name, why string) {
 			s.release(name, false)
 			return
 		}
-		if !failed {
-			s.log.Warn("removing a parked runner; retrying until it succeeds", slog.String("runner", name), slog.String("error", err.Error()))
+		if err.Error() != cause {
+			cause = err.Error()
+			s.log.Warn("removing a parked runner; retrying until it succeeds", slog.String("runner", name), slog.String("error", cause))
 		}
 		select {
 		case <-s.abort.Done():
