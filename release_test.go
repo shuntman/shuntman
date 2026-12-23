@@ -59,3 +59,45 @@ func TestRealDockerGuard(t *testing.T) {
 		})
 	}
 }
+
+// The wheels are built from this tag's archives alone, each verified as
+// install.sh verifies it. The step runs here as release.yml has it, with gh
+// and python3 faked. Mutation: dropping the verification builds a wheel from
+// an archive the release did not attest.
+func TestWheelsComeFromAttestedArchives(t *testing.T) {
+	b, err := os.ReadFile(".github/workflows/release.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?ms)- name: The wheels, .*?run: \|\n(.*?)^      - uses`).FindSubmatch(b)
+	if m == nil {
+		t.Fatal("release.yml has no step that builds the wheels")
+	}
+	const gh = `#!/bin/sh
+echo "gh $*" >> "$RUNNER_TEMP/log"
+case "$1 $2" in
+"release download") mkdir "$RUNNER_TEMP/dist" && touch "$RUNNER_TEMP/dist/shuntman_1.2.3_linux_amd64.tar.gz" "$RUNNER_TEMP/dist/shuntman_1.2.3_linux_arm64.tar.gz" ;;
+"attestation verify") case "$3" in *"$FAKE_UNATTESTED"*) exit 1 ;; esac ;;
+esac
+`
+	for _, c := range []struct {
+		unattested string
+		ok         bool
+	}{{"none", true}, {"amd64", false}, {"arm64", false}} {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "bin", "gh"), gh, 0o755)
+		write(t, filepath.Join(dir, "bin", "python3"), "#!/bin/sh\necho \"python3 $*\" >> \"$RUNNER_TEMP/log\"\n", 0o755)
+		cmd := exec.Command("bash", "-e", "-c", string(m[1]))
+		cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin") + ":/usr/bin:/bin", "RUNNER_TEMP=" + dir, "FAKE_UNATTESTED=" + c.unattested,
+			"GITHUB_REF_NAME=v1.2.3", "GITHUB_REF=refs/tags/v1.2.3", "GITHUB_REPOSITORY=shuntman/shuntman"}
+		out, err := cmd.CombinedOutput()
+		log, _ := os.ReadFile(filepath.Join(dir, "log"))
+		built := strings.Contains(string(log), "python3 -I scripts/wheel.py")
+		if (err == nil) != c.ok || built != c.ok {
+			t.Errorf("unattested %s: %v, wheels built %v, want %v\n%s%s", c.unattested, err, built, c.ok, out, log)
+		}
+		if !strings.Contains(string(log), "--pattern shuntman_1.2.3_*.tar.gz") || strings.Count(string(log), "--source-ref refs/tags/v1.2.3") == 0 {
+			t.Errorf("the archives are not this tag's alone:\n%s", log)
+		}
+	}
+}
