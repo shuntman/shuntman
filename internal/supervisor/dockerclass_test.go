@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -1139,7 +1140,7 @@ func (h *harness) withRobosled(status string) (set func(string)) {
 	}
 	set(status)
 	h.robosledPath = dir + "/robosled"
-	if err := os.WriteFile(h.robosledPath, []byte("#!/bin/sh\n[ \"$1\" = status ] && cat "+dir+"/status.json\n"), 0o755); err != nil {
+	if err := os.WriteFile(h.robosledPath, []byte("#!/bin/sh\ncase $1 in status) cat "+dir+"/status.json ;; trim) echo \"$*\" >> "+dir+"/trims ;; esac\n"), 0o755); err != nil {
 		h.t.Fatal(err)
 	}
 	h.robosled.AutoAdmit = false
@@ -1211,6 +1212,32 @@ func TestAssignedJobCarriesItsQueueTime(t *testing.T) {
 	}
 	if age, _ := strconv.Atoi(args[i+1]); age < 90_000 || age > 120_000 {
 		t.Fatalf("--age %s, want about 90000", args[i+1])
+	}
+}
+
+// A container's reservation is lowered once robosled admitted it, since its
+// memory is Docker's and robosled reads that itself; a docker VM's is not. The
+// next request still asks for a job's whole share, and the room given back
+// offers no slot beyond the pool's own. Mutation: a TrimTo for both classes.
+func TestOnlyContainerReservationsAreLowered(t *testing.T) {
+	h := gatedHarness(t, 1)
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	h.actions.Assign(alphaDockerSet, 1)
+	h.robosled.next(t).admit(admit.Grant{Hold: "h-vm"})
+	h.eventually("the VM held", func() bool { return h.robosledOf(alphaRepo).Held == 1 })
+	h.actions.Assign(alphaSet, 1)
+	h.robosled.next(t).admit(admit.Grant{Hold: "h-1"})
+	trims := func() string { b, _ := os.ReadFile(filepath.Dir(h.robosledPath) + "/trims"); return string(b) }
+	h.eventually("the container's trim", func() bool { return trims() != "" })
+	if got := trims(); got != "trim h-1 --to 2G\n" {
+		t.Fatalf("trims %q, want the container's alone", got)
+	}
+	if f := h.sup.Snapshot().Free; f != 1 {
+		t.Fatalf("free %d of 2 slots with one job and room for many, want 1", f)
+	}
+	h.actions.Assign(alphaSet, 1)
+	if args, want := h.robosled.next(t).args, fmt.Sprintf("%dM", h.sup.memoryPerJob()>>20); !slices.Contains(args, want) {
+		t.Fatalf("the next request %q does not ask for %s", args, want)
 	}
 }
 
