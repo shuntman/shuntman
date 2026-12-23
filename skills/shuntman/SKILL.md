@@ -11,10 +11,7 @@ label while one of them is awake, otherwise the fallback the user chose (GitHub-
 default). No token goes into the repository.
 
 Work through the steps in order. Each one ends with a check. When a check fails, stop, tell the user
-what you saw, and follow the link given for that step. Do not guess past a failed check.
-
-The repository's README is the source of truth: <https://github.com/shuntman/shuntman#quick-start>.
-If it disagrees with this file, follow the README and tell the user.
+what you saw, and give them the link named for that step. Do not guess past a failed check.
 
 ## Rules
 
@@ -27,8 +24,7 @@ If it disagrees with this file, follow the README and tell the user.
 - Never run a command with `sudo`. The user runs every `sudo` command the runbook names
   (`systemctl`, `hostnamectl`, `chcon`) in their own terminal, and makes every edit of
   `/etc/wsl.conf` or `.wslconfig`. Show the user the command; do not run it.
-- Never run `./install.sh --uninstall` or `--replace-other-user`, and never delete
-  `SHUNTMAN_HB_*` variables, unless the user asks for exactly that.
+- Never delete `SHUNTMAN_HB_*` variables, unless the user asks for exactly that.
 - Never put a token or secret in the repository. The setup does not need one.
 - Do not change Docker's or the system's settings yourself. Tell the user what to change.
 - Do not promise more than the README does. In particular, do not say it is faster or slower than
@@ -222,7 +218,7 @@ Tell the user where the logs are: `~/Library/Logs/shuntman/shuntman.log` on macO
 
 ## When something is wrong
 
-| What you see | Where to look |
+| What you see | The page to give the user |
 |---|---|
 | `shuntman: not running (nothing answers …)`, exit 3 | macOS: [Health and logs](https://github.com/shuntman/shuntman/blob/main/docs/runbook.md#health-and-logs-1); Linux and WSL2: [Health and logs](https://github.com/shuntman/shuntman/blob/main/docs/runbook.md#health-and-logs) |
 | The repository is missing from `status` | [A repository is not served](https://github.com/shuntman/shuntman/blob/main/docs/runbook.md#a-repository-is-not-served) |

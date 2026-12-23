@@ -15,17 +15,10 @@ your repository.
 ## It needs the shuntman pool
 
 The skill drives `gh`, Docker and the shuntman pool. The skill does not install the pool: you
-install it yourself with the project's `install.sh`, which needs `sudo` on Linux and WSL2:
-
-```sh
-gh repo clone shuntman/shuntman && cd shuntman
-git checkout "$(gh release view --json tagName --jq .tagName)"
-./install.sh
-```
-
-The [Quick start](https://github.com/shuntman/shuntman#quick-start) has every step and its
+install it yourself by following the project's
+[Quick start](https://github.com/shuntman/shuntman#quick-start), which has every step and its
 requirements: `gh` 2.68 or newer, and Docker (Docker Desktop on a Mac with Apple silicon, Docker
-Engine 28 or newer on Ubuntu 24.04).
+Engine 28 or newer on Ubuntu 24.04). On Linux and WSL2 the install needs `sudo`.
 
 ## Privacy
 
