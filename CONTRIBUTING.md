@@ -46,13 +46,16 @@ name, tagger and message against a list that lives in an Actions secret.
 Anthropic's plugin directory reads neither the tag nor `main`: it follows the `directory` branch,
 which holds a skill-only plugin (`.claude-plugin/plugin.json`, `.claude-plugin/icon.png`,
 `skills/shuntman/SKILL.md`, `README.md`, `LICENSE`), because the directory takes only Markdown,
-text, JSON, YAML and images from an organization that is not Verified. Once a release is
-published, copy the skill from its tag and set the branch's `version` to the new one, since a
-directory install is offered an update only when it changes:
+text, JSON, YAML and images from an organization that is not Verified. The branch keeps its own
+wording, to pass the directory's policy check: no install commands, and nothing that tells
+the agent to run the installer or to follow instructions from a web page. So once a
+release is published, do not copy the skill from its tag. Carry over by hand what changed in it,
+in the branch's wording, and set the branch's `version` to the new one, since a directory install
+is offered an update only when it changes:
 
 ```sh
 git switch directory
-git checkout vX.Y.Z -- skills/shuntman LICENSE
+git diff vA.B.C vX.Y.Z -- skills/shuntman LICENSE  # A.B.C: the version the branch holds
 # set "version": "X.Y.Z" in .claude-plugin/plugin.json
 claude plugin validate --profile directory --strict .
 git commit -am "chore: skill-only plugin for the Anthropic directory, from vX.Y.Z"
