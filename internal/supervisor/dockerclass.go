@@ -260,6 +260,13 @@ func (pr *project) startVM(ctx context.Context, name, jit string, park bool) err
 // measured headroom counts it, so a request asks the VM's memory less it.
 const parkedVMMiB = 1151
 
+// containerReserve is what a container job goes on reserving a minute after its
+// admission; JobMemory, at least 4 GiB, is always above it. Its memory is
+// Docker's, which robosled already reads as used, so the whole share would
+// count it twice; this is for what the job still grows by. A docker VM keeps
+// its size: it is not measured.
+const containerReserve = "2G"
+
 // newGate is the project's robosled gate: a parked runner's request, for a
 // container's share labelled <identity>:container, or for the VM's memory
 // less what the parked VM holds, rounded down to 256 MiB, labelled
@@ -268,15 +275,18 @@ func (pr *project) newGate() *admit.Gate {
 	s := pr.s
 	label := strings.TrimSuffix(pr.labels[1], "-local") + ":container"
 	size := func() []string { return []string{"--mem", fmt.Sprintf("%dM", s.memoryPerJob()>>20)} }
+	trimTo := containerReserve
 	if pr.docker {
 		vmMiB := (s.deps.VM.MemoryGiB*1024 - parkedVMMiB) / 256 * 256
 		label, size = pr.identity+":docker-vm", func() []string { return []string{"--mem", fmt.Sprintf("%dM", vmMiB)} }
+		trimTo = ""
 	}
 	return admit.New(admit.Config{
 		Robosled: s.deps.Robosled,
 		Label:    label,
 		Self:     s.deps.Self,
 		Size:     size,
+		TrimTo:   trimTo,
 		Start:    s.deps.AdmitStart,
 		Clock:    s.deps.Clock.Now,
 		After:    s.deps.Clock.After,

@@ -462,6 +462,12 @@ Without robosled the jobs run at once, and so they do with one that refuses the 
   deletes the VM), so the job fails visibly instead of holding its room. A removal that fails is
   logged at first and then once an hour, and retried every 5 seconds until it succeeds, and the runner keeps its slot until then; a
   drain tries once more at its bound. `shuntman hold` keeps the room until the runner exits.
+- **The reservation.** A job is admitted only when its whole size is free. A container keeps that size
+  reserved for its first minute and 2 GiB until the runner ends: its memory is Docker's, which robosled
+  already reads as used. The pool asks for that at the admission with `robosled trim <id> --to 2G`, and
+  `robosled status` shows the hold as `trimmed`. If the trim fails, `shuntman.log` has one warning,
+  `lowering the runner's reservation failed`, and the job runs on with its whole size reserved. A docker
+  VM keeps its size reserved until it ends.
 - **What ends a park.** The admission; `robosled start <id>` (a forced start) or `robosled cancel <id>`,
   which wakes the runner without the budget; the run cancelled on GitHub, which ends the runner after
   the job's `cancel-timeout-minutes` (default 5) and withdraws its request; or 6 hours parked, after

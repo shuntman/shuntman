@@ -495,7 +495,8 @@ macOS only. Where robosled is installed
 ([runbook](docs/runbook.md#robosled)), each job's runner takes its job at once and
 parks before the first step until robosled admits its memory; `shuntman status` shows the parked runners
 (`robosled: parked 1, held 0`), and the heartbeat reports no more free slots than robosled has memory
-for. Without robosled, or with one that refuses the pool's request, the jobs run at once.
+for. A container job reserves its whole memory limit for its first minute and 2 GiB after it, since
+robosled sees what the container then uses. Without robosled, or with one that refuses the pool's request, the jobs run at once.
 
 
 ## Status

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -47,6 +48,24 @@ func AdmitsMiB(ctx context.Context, robosled string) (int64, error) {
 		return 0, errors.New("robosled's status has no mem.admits_mib")
 	}
 	return *st.Mem.AdmitsMiB, nil
+}
+
+// trimTimeout bounds one `robosled trim`, which waits up to 8 s for the hold to
+// confirm the target.
+const trimTimeout = 15 * time.Second
+
+// trim lowers a hold's reservation to cfg.TrimTo. robosled itself keeps the
+// size asked for the hold's first 60 s, so this runs at the admission. A
+// failure costs only the room: the hold keeps its full size. ctx ends at the
+// runner's Unbind.
+func (g *Gate) trim(ctx context.Context, runner, hold string) {
+	ctx, cancel := context.WithTimeout(ctx, trimTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, g.cfg.Robosled, "trim", hold, "--to", g.cfg.TrimTo).CombinedOutput()
+	if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+		g.log.Warn("lowering the runner's reservation failed; it keeps its full size until the runner ends",
+			slog.String("runner", runner), slog.String("error", err.Error()), slog.String("output", strings.TrimSpace(string(out))))
+	}
 }
 
 // sweep cancels, once each, the waiting tickets of the gate's label. Each

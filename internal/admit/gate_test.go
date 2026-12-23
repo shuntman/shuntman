@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -736,5 +738,93 @@ func TestStartCancelsOrphanedRequests(t *testing.T) {
 	New(Config{Robosled: path, Label: "alpha:docker-vm"})
 	if b, _ := os.ReadFile(cancelled); string(b) != "1-a\n4-d\n" {
 		t.Fatalf("cancelled %q, want 1-a and 4-d", b)
+	}
+}
+
+// trimRig is a gate with TrimTo whose robosled is a script that records each
+// trim and then runs body.
+func trimRig(t *testing.T, body string) (r *rig, trims func() string, logs func() string) {
+	t.Helper()
+	r = newRig(t)
+	dir := filepath.Dir(r.path)
+	script := "#!/bin/sh\n[ \"$1\" = trim ] || exit 0\necho \"$*\" >> " + dir + "/trims\n" + body + "\n"
+	if err := os.WriteFile(r.path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var buf bytes.Buffer
+	r.gate.cfg.TrimTo = "2G"
+	r.gate.log = slog.New(slog.NewTextHandler(lockedWriter{&mu, &buf}, nil))
+	return r, func() string { b, _ := os.ReadFile(dir + "/trims"); return string(b) },
+		func() string { mu.Lock(); defer mu.Unlock(); return buf.String() }
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  *bytes.Buffer
+}
+
+func (l lockedWriter) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(b)
+}
+
+// An admitted request's reservation is lowered once, by its hold id. One
+// robosled ran outside the budget reserves nothing, and is not. Mutation:
+// trimming every grant trims the unbudgeted one.
+func TestAdmittedReservationIsLowered(t *testing.T) {
+	r, trims, logs := trimRig(t, "")
+	for _, g := range []Grant{{Hold: "h-0", Unbudgeted: "degraded"}, {Hold: "h-1"}} {
+		got := r.bind(context.Background(), "runner-"+g.Hold)
+		r.robosled.next(t).admit(g)
+		if !answer(t, got) {
+			t.Fatalf("Bind = false for %+v", g)
+		}
+	}
+	eventually(t, "the trim", func() bool { return trims() != "" })
+	time.Sleep(50 * time.Millisecond)
+	if got := trims(); got != "trim h-1 --to 2G\n" || strings.Contains(logs(), "lowering") {
+		t.Fatalf("trims %q, logs %q; want h-1's alone", got, logs())
+	}
+}
+
+// A trim that fails is logged once and changes nothing for the runner, which
+// keeps its hold. Mutation: closing the hold on a failed trim.
+func TestFailedTrimKeepsTheHold(t *testing.T) {
+	r, trims, logs := trimRig(t, "echo 'trim: no such command' >&2; exit 64")
+	got := r.bind(context.Background(), "r1")
+	p := r.robosled.next(t)
+	p.admit(Grant{Hold: "h-1"})
+	if !answer(t, got) {
+		t.Fatal("Bind = false")
+	}
+	eventually(t, "the failure logged", func() bool { return strings.Contains(logs(), "trim: no such command") })
+	if _, closed := p.counts(); closed != 0 || strings.Count(trims(), "\n") != 1 || strings.Count(logs(), "lowering") != 1 {
+		t.Fatalf("closed %d, trims %q, logs %q; want the hold kept and one failure", closed, trims(), logs())
+	}
+	if h := r.gate.Health(); h.State != "held" || h.Held != 1 || h.Unbudgeted != 0 {
+		t.Fatalf("health %+v, want held within the budget", h)
+	}
+}
+
+// A job that ends while its trim still runs takes the trim with it, and that
+// is no failure. Mutation: a trim that outlives Unbind is logged as failed.
+func TestUnbindEndsTheTrim(t *testing.T) {
+	r, _, logs := trimRig(t, "echo $$ >> \"$0.pid\"; exec sleep 5")
+	got := r.bind(context.Background(), "r1")
+	r.robosled.next(t).admit(Grant{Hold: "h-1"})
+	answer(t, got)
+	var pid int
+	eventually(t, "the trim runs", func() bool {
+		b, _ := os.ReadFile(r.path + ".pid")
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		return pid > 0
+	})
+	r.gate.Unbind("r1")
+	eventually(t, "the trim gone", func() bool { return syscall.Kill(pid, 0) != nil })
+	time.Sleep(50 * time.Millisecond)
+	if strings.Contains(logs(), "lowering") {
+		t.Fatalf("logged %q for a job that ended", logs())
 	}
 }

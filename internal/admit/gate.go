@@ -75,6 +75,10 @@ type Config struct {
 	Self string
 	// Size returns the size flags, read per request, such as ["--mem", "4G"].
 	Size func() []string
+	// TrimTo, such as 2G and at most the size asked, is what an admitted
+	// request goes on reserving a minute after its admission (trim); "" keeps
+	// the size asked until the hold ends.
+	TrimTo string
 	// Start starts a request's process; StartProc is the real one.
 	Start func(path string, args []string) (Proc, error)
 	// Clock is the gate's time, nil time.Now; After its timer, nil time.After.
@@ -108,6 +112,7 @@ type held struct {
 	proc       Proc
 	unbudgeted string
 	lost       bool
+	ended      context.CancelFunc // ends the hold's trim; set with proc
 }
 
 // Gate makes one robosled request per runner.
@@ -240,7 +245,8 @@ func (g *Gate) admitted(ctx context.Context, runner string, p Proc, grant Grant)
 		p.Close()
 		return false
 	}
-	h := &held{proc: p, unbudgeted: grant.Unbudgeted}
+	trimCtx, ended := context.WithCancel(context.Background())
+	h := &held{proc: p, unbudgeted: grant.Unbudgeted, ended: ended}
 	g.held[runner] = h
 	if grant.Unbudgeted != "" {
 		g.lastUnbg = grant.Unbudgeted
@@ -252,6 +258,9 @@ func (g *Gate) admitted(ctx context.Context, runner string, p Proc, grant Grant)
 		g.log.Info("robosled admitted the runner", slog.String("runner", runner), slog.String("hold", grant.Hold))
 	}
 	go g.watch(runner, h)
+	if g.cfg.TrimTo != "" && grant.Unbudgeted == "" {
+		go g.trim(trimCtx, runner, grant.Hold)
+	}
 	return true
 }
 
@@ -363,6 +372,7 @@ func (g *Gate) Unbind(runner string) {
 	delete(g.held, runner)
 	g.mu.Unlock()
 	if ok && h.proc != nil {
+		h.ended()
 		h.proc.Close()
 	}
 }
