@@ -43,8 +43,8 @@ jobs:
           cursor() { sudo journalctl -q -u shuntman -n 1 -o json | jq -er '.__CURSOR'; }
           # grep without -q: an early exit would fail the pipe under pipefail.
           logs_has() { sudo journalctl -q -u shuntman -o cat ${1:+--after-cursor="$1"} | grep "$2" > /dev/null; }
-          # /healthz answers as soon as the port is bound, before the pool has
-          # read Docker or built the runner image; this line comes after both.
+          # /healthz answers 503 from the moment the port is bound until the pool
+          # has read Docker and built the runner image; this line comes after both.
           started() { logs_has "$1" 'msg="pool starting"'; }
           wait_for() {
             local secs="$1"; shift
@@ -80,8 +80,10 @@ jobs:
           rc=0; out="$(~/.local/share/shuntman/bin/shuntman status)" || rc=$?
           echo "$out"
           [ "$rc" -le 1 ] || { echo "::error::shuntman status exited $rc"; exit 1; }
-          grep -E ' on [a-z0-9]+: docker ok, .* [1-9][0-9]* slots' <<< "$out" > /dev/null ||
-            { echo "::error::shuntman status names no machine, no slots or no Docker"; exit 1; }
+          has() { grep -E "$2" <<< "$out" > /dev/null || { echo "::error::shuntman status: $1"; exit 1; }; }
+          has 'no machine name' ' on [a-z0-9]+: '
+          has 'Docker is not ok' ': docker ok,'
+          has 'no slots' ', [1-9][0-9]* slots,'
       - name: A SIGKILL is restarted
         run: |
           . "$RUNNER_TEMP/lib.sh"
