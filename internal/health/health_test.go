@@ -57,7 +57,11 @@ func getWith(t *testing.T, h http.Handler, method, path, auth string) *httptest.
 // gateway, and must not read another project's build output.
 func TestHealthzWithoutTheTokenIsRedacted(t *testing.T) {
 	snap := sample()
+	snap.Projects = append(snap.Projects, supervisor.ProjectHealth{Repo: "example/unserved", Reason: "invalid marker", Class: "setup", Unserved: true})
 	h := handler(func() supervisor.Snapshot { return snap })
+	if body := getWith(t, h, http.MethodGet, "/healthz", "Bearer "+testToken).Body.String(); !strings.Contains(body, "example/unserved") {
+		t.Fatalf("the full body lacks the repository that is not served: %s", body)
+	}
 	for name, auth := range map[string]string{
 		"none":           "",
 		"wrong":          "Bearer fedcba9876543210",
@@ -73,7 +77,7 @@ func TestHealthzWithoutTheTokenIsRedacted(t *testing.T) {
 				t.Fatalf("status = %d, want 200: the status code is not a secret", rec.Code)
 			}
 			body := rec.Body.String()
-			for _, leak := range []string{"SECRET_URL", "no CA bundle", "deploy", "actions/runs", "shuntman-job/beta", "example.invalid/alpha"} {
+			for _, leak := range []string{"SECRET_URL", "no CA bundle", "deploy", "actions/runs", "shuntman-job/beta", "example.invalid/alpha", "example/unserved"} {
 				if strings.Contains(body, leak) {
 					t.Errorf("the redacted body carries %q: %s", leak, body)
 				}

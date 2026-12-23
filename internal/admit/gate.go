@@ -5,11 +5,11 @@
 // on its stdin, so the room stays held until the pool closes that pipe.
 //
 // A request can only fail towards waking the runner without the budget, never
-// towards a job left parked: a grant robosled gives outside the budget and a
-// request that ends before it is admitted each wake that one runner
-// unbudgeted. Only what the pool reads itself, a robosled it cannot start or
-// one too old for the flags or the status, latches the gate off until the
-// binary changes.
+// towards a job left parked: a grant robosled gives outside the budget, a
+// request that ends before it is admitted and a passing failure to start one
+// each wake that one runner unbudgeted. A robosled that is missing, fails to
+// start for any other cause or refuses the request's command line latches the
+// gate off until the binary changes.
 package admit
 
 import (
@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/shuntman/shuntman/internal/runner"
@@ -201,11 +202,14 @@ func (g *Gate) Bind(ctx context.Context, runner string, queued time.Time) bool {
 	}
 	p, err := g.cfg.Start(g.cfg.Robosled, g.args(queued))
 	if err != nil {
-		reason := ReasonStart
-		if errors.Is(err, os.ErrNotExist) {
-			reason = ReasonNotInstalled
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			g.latch(ReasonNotInstalled, err)
+		case !passing(err):
+			g.latch(ReasonStart, err)
+		case ctx.Err() == nil:
+			g.unbudgeted(runner, ReasonStart, slog.String("error", err.Error()))
 		}
-		g.latch(reason, err)
 		return ctx.Err() == nil
 	}
 	g.mu.Lock()
@@ -246,6 +250,12 @@ func (g *Gate) Bind(ctx context.Context, runner string, queued time.Time) bool {
 			return false
 		}
 	}
+}
+
+// passing reports whether a failed start says nothing about robosled: the
+// machine was out of descriptors, processes or memory, and the next may do.
+func passing(err error) bool {
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.ENOMEM)
 }
 
 // admitted records an admission, unless ctx ended first: then the hold is
@@ -289,9 +299,9 @@ func (g *Gate) endedFirst(runner string, status int) bool {
 }
 
 // unbudgeted records a runner woken without the budget, and why.
-func (g *Gate) unbudgeted(runner, reason string) {
+func (g *Gate) unbudgeted(runner, reason string, more ...any) {
 	g.log.Warn("the robosled request was not admitted; waking the runner without the budget",
-		slog.String("runner", runner), slog.String("reason", reason))
+		append([]any{slog.String("runner", runner), slog.String("reason", reason)}, more...)...)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.held[runner] = &held{unbudgeted: reason}

@@ -57,6 +57,10 @@ func TestParseMarkerForms(t *testing.T) {
 			`{"image":"x@` + digest + `","machines":["ALPHA","BETA"]}`,
 			Marker{Image: "x@" + digest, Machines: []string{"ALPHA", "BETA"}},
 		},
+		"an empty machine order is none": {
+			`{"image":"x@` + digest + `","machines":[]}`,
+			Marker{Image: "x@" + digest},
+		},
 		"one architecture": {
 			`{"image":"x@` + digest + `","arch":["arm64"]}`,
 			Marker{Image: "x@" + digest, Arch: []string{"arm64"}},
@@ -139,11 +143,10 @@ func TestParseMarkerForms(t *testing.T) {
 		"docker unknown field":           {`{"image":"x@` + digest + `","docker":{"provision":"ci/vm/p.sh","inputs":["ci/vm"],"root":true}}`, "root"},
 		"docker block not an object":     {`{"image":"x@` + digest + `","docker":true}`, ""},
 		"docker block alone":             {`{"docker":{"provision":"ci/vm/p.sh","inputs":["ci/vm"]}}`, "exactly one"},
-		"lower-case machine":             {`{"image":"x@` + digest + `","machines":["alpha"]}`, "A-Z"},
+		"lower-case machine":             {`{"image":"x@` + digest + `","machines":["alpha"]}`, `machines: "alpha" must be 1 to 12 of A-Z`},
 		"13-character machine":           {`{"image":"x@` + digest + `","machines":["ABCDEFGHIJKLM"]}`, "A-Z"},
 		"machine listed twice":           {`{"image":"x@` + digest + `","machines":["ALPHA","BETA","ALPHA"]}`, "twice"},
 		"machines not an array":          {`{"image":"x@` + digest + `","machines":"ALPHA"}`, ""},
-		"no machines":                    {`{"image":"x@` + digest + `","machines":[]}`, "marker machines must name at least one machine"},
 		"no architectures":               {`{"image":"x@` + digest + `","arch":[]}`, "marker arch must name at least one architecture"},
 		"GitHub's x64":                   {`{"image":"x@` + digest + `","arch":["x64"]}`, `marker arch: "x64" must be arm64 or amd64`},
 		"upper-case ARM64":               {`{"image":"x@` + digest + `","arch":["ARM64"]}`, `marker arch: "ARM64" must be arm64 or amd64`},

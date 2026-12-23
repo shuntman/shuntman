@@ -402,7 +402,7 @@ machine of its own architecture earlier in the order has a fresh heartbeat with 
 the first machine with room and spill over to the next. `machines` orders the machines of one
 architecture: a machine of the other one never holds a machine back. A Mac that goes to sleep keeps a
 fresh heartbeat for up to 5 minutes, so the machines after it may wait about 6 minutes before they take
-its jobs. Without `machines` every fresh machine takes jobs as it can, and the docker class is never held
+its jobs. Without `machines`, or with an empty list, every fresh machine takes jobs as it can, and the docker class is never held
 back.
 
 ### What happens when no machine is awake

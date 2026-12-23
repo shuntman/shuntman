@@ -477,7 +477,7 @@ Without robosled the jobs run at once, and so they do with one that refuses the 
   counts the parked time but does not end the park.
 - **Unbudgeted.** A runner is woken without the budget, and the rest stays as it is, when the request
   ended before it was admitted (`exit 70`, `exit 75` for a cancelled ticket), closed its output
-  without a grant and lived on for 30 seconds (`no grant`), or robosled granted it outside the budget; `shuntman status` shows `robosled: parked 0, held 1, unbudgeted 1 (exit 75)`. Three
+  without a grant and lived on for 30 seconds (`no grant`), robosled could not be started because the machine was out of file descriptors, processes or memory (`start`), or robosled granted it outside the budget; `shuntman status` shows `robosled: parked 0, held 1, unbudgeted 1 (exit 75)`. Three
   causes turn the budget off for the whole class and wake every parked runner: no robosled found or the
   found one could not be run (`not-installed`), any other failure to start it (`start`), and a robosled
   that refuses the request's command line: a flag, a size or a label (`robosled-too-old`). Runners then start unparked, as without
@@ -528,7 +528,8 @@ grep 'skipping repository' ~/Library/Logs/shuntman/shuntman.log | tail
   [probe mode](#probe-mode). The pool logs this at debug level, which `shuntman.log` leaves out.
 - **`skipping repository: invalid marker`**, with the reason: the JSON has another shape than
   [the README's](../README.md#the-marker), an image without `@sha256:` and its 64-hex digest, both
-  forms at once, or a `dockerfile` outside its `inputs`.
+  forms at once, a `dockerfile` outside its `inputs`, or a malformed name in `machines`. `shuntman status`
+  shows the repository as `unhealthy: invalid marker:` with that reason.
 - **`skipping repository: identity collision`**: two repositories reduce to the same identity
   (`my-repo` and `My_Repo`); the one named `kept` is served. Rename the other.
 - **`skipping repository: the marker could not be read`** or

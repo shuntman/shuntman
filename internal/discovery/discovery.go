@@ -112,6 +112,9 @@ func ParseMarker(b []byte) (Marker, error) {
 	if err != nil {
 		return Marker{}, err
 	}
+	if raw.Machines != nil && len(*raw.Machines) == 0 {
+		raw.Machines = nil // an empty order is none
+	}
 	machines, err := parseList("machines", "machine", raw.Machines, machine.ValidVarMachine, "1 to 12 of A-Z and 0-9")
 	if err != nil {
 		return Marker{}, err
@@ -337,11 +340,13 @@ func (c *Cache) readMarker(ctx context.Context, src Source, repo, ref, branch st
 // call about them failed (the marker read or the visibility re-check), with
 // that error;
 // whether they still qualify is unknown, so a caller keeps whatever it does
-// with them unchanged. A repository skipped for a known reason (gone, public,
-// no marker, an invalid marker) is in neither list.
+// with them unchanged. Invalid are those whose marker is malformed, with the
+// reason. A repository skipped for another known reason (gone, public, no
+// marker) is in no list.
 type Result struct {
 	Projects []Project
 	Errored  map[string]error
+	Invalid  map[string]error
 }
 
 // Discover lists the private repositories the account owns and returns the
@@ -359,7 +364,7 @@ func Discover(ctx context.Context, src Source, opt Options, log *slog.Logger) (R
 	if err != nil {
 		return Result{}, fmt.Errorf("listing private repositories: %w", err)
 	}
-	res := Result{Errored: map[string]error{}}
+	res := Result{Errored: map[string]error{}, Invalid: map[string]error{}}
 	seen := map[string]string{} // identity -> repo
 	only := false
 	for _, r := range listed {
@@ -436,6 +441,7 @@ func Discover(ctx context.Context, src Source, opt Options, log *slog.Logger) (R
 		marker, err := ParseMarker(raw)
 		if err != nil {
 			log.Warn("skipping repository: invalid marker", "repo", r.FullName, "ref", ref, "reason", err.Error())
+			res.Invalid[r.FullName] = err
 			continue
 		}
 		id := Identity(cur.Name)
