@@ -33,8 +33,8 @@ const GiveUp = 360 * time.Minute
 // by itself; past it the runner is woken without the budget.
 const noGrantGrace = 30 * time.Second
 
-// exitUsage is robosled's exit status for a command line it does not accept:
-// a robosled older than the flags the gate passes.
+// exitUsage is robosled's exit status for a command line it does not accept: a
+// flag it does not know, or a size or a label it refuses.
 const exitUsage = 64
 
 // Latch reasons.

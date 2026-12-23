@@ -1290,6 +1290,24 @@ func TestInstallStoppedLineOnlyWhenTrue(t *testing.T) {
 	if out, err := e.install(); err == nil || strings.Contains(out, closingLine) {
 		t.Fatalf("a refused sudo: %v\n%s", err, out)
 	}
+	// refused over a unit that does not run, none does; an uninstall that fails
+	// there has no new pool to miss
+	for _, args := range [][]string{nil, {"--uninstall"}} {
+		e = linuxEnv(t, false)
+		e.placeLinux()
+		e.vars["STUB_SUDO_EXIT"] = "1"
+		if out, err := e.install(args...); err == nil || strings.Contains(out, strandedLine) != (args == nil) {
+			t.Fatalf("a refused sudo over an inactive unit, %v: %v\n%s", args, err, out)
+		}
+	}
+	// a failure after the wait for the address: nothing answers there any more
+	e = newEnv(t)
+	e.placeInstalled()
+	e.vars["STUB_PORT_BUSY"] = "3"
+	e.vars["STUB_MV_FAIL"] = "1"
+	if out, err := e.install(); err == nil || !strings.Contains(out, strandedLine) {
+		t.Fatalf("a failure once the address is free: %v\n%s", err, out)
+	}
 	// failure before the unload: attestation
 	e = newEnv(t)
 	e.vars["STUB_VERIFY_EXIT"] = "1"

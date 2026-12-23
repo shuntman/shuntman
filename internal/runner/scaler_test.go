@@ -321,6 +321,9 @@ func TestFailedRemoveKeepsTheRunnerForTheNextCall(t *testing.T) {
 	if slots.InUse() != 0 || len(h.docker.removed()) != 3 {
 		t.Fatalf("in use %d after %d removes, want 0 after 3", slots.InUse(), len(h.docker.removed()))
 	}
+	if n := len(h.scaler.reapFailures); n != 0 {
+		t.Fatalf("%d failure records kept for runners that are gone", n)
+	}
 }
 
 func TestUnknownRunnerEventIgnored(t *testing.T) {
