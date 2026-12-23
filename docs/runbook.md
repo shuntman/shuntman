@@ -224,7 +224,7 @@ version. A first start that is still building the runner image after a minute en
 
 An upgrade stops the old pool with `sudo systemctl stop --no-block shuntman` and waits for its
 drain, as on a Mac. If the drain outlasts the installer's bound, nothing is replaced, and systemd
-goes on draining. After the wait the installer runs `sudo true`. A drain can outlast sudo's
+goes on draining. After the wait the installer runs `sudo systemctl daemon-reload`: a drain can outlast sudo's
 credential cache (15 minutes on Ubuntu), so where sudo asks for a password, the prompt comes there,
 before anything is replaced.
 

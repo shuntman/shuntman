@@ -46,7 +46,8 @@ VERSION=""
 NEW_VERSION=""
 TMP=""
 # STOPPED is 1 from the moment the installer asks the old pool to stop until
-# the new one is loaded; a failure in between leaves no pool running.
+# the new one is loaded; a failure in between leaves no pool running. A first
+# install has no old pool and leaves it 0.
 STOPPED=0
 
 say() { printf '%s\n' "$*"; }
@@ -550,8 +551,9 @@ log_size() {
 }
 
 # terminal_since prints the first "terminal:" line the pool logged after byte
-# offset $1 (on Linux, in invocation $1), if any. The pool logs it as its message (msg="terminal: ..."); a
-# value such as a job's name that merely contains "terminal: " is not one.
+# offset $1 (on Linux, in invocation $1), if any. The pool logs it as its
+# message (msg="terminal: ..."); a value such as a job's name that merely
+# contains "terminal: " is not one.
 terminal_since() {
   if [ "$OS" = Linux ]; then
     log_since "$1" | grep -m 1 'msg="terminal: ' || true
@@ -565,16 +567,18 @@ terminal_since() {
 # a 200. An answer from another version means an old pool still holds the
 # address; a "terminal:" line in the log since the load means the new pool gave
 # up (it exits 0, so launchd does not restart it). Either way the installer says
-# so and restarts the agent once with launchctl kickstart -k. A first start
-# downloads the runner and builds images, so a slow answer is not a failure.
+# so, restarts the agent once with launchctl kickstart -k and waits as long
+# again. A first start downloads the runner and builds images, so a slow answer
+# is not a failure.
 wait_new_pool() {
-  local addr="$1" want="$2" mark="$3" kicked=0 body got code problem logs="$LOG_DIR/shuntman.log" kick="launchctl kickstart -k $DOMAIN/$LABEL" what=agent
+  local addr="$1" want="$2" mark="$3" polls=30 kicked=0 body got code problem logs="$LOG_DIR/shuntman.log" kick="launchctl kickstart -k $DOMAIN/$LABEL" what=agent
   if [ "$OS" = Linux ]; then
     logs="journalctl -u $SERVICE"
     kick="sudo systemctl restart $SERVICE"
     what=pool
   fi
-  for _ in $(seq 1 30); do
+  while [ "$polls" -gt 0 ]; do
+    polls=$((polls - 1))
     got="" code=""
     if body="$(curl -sS --max-time 2 -w '\n%{http_code}' "http://$addr/healthz" 2> /dev/null)"; then
       code="${body##*$'\n'}"
@@ -607,12 +611,12 @@ wait_new_pool() {
         mark="$(log_size)"
         launchctl kickstart -k "$DOMAIN/$LABEL" || warn "launchctl kickstart failed"
       fi
-      kicked=1
+      kicked=1 polls=30
     fi
     sleep "$HEALTH_POLL"
   done
   if [ "$got" = "$want" ]; then
-    warn "the pool $want runs and is still getting ready (Docker, the gh login, the runner image; http://$addr/healthz answers HTTP $code): $BIN status shows its progress, and $logs the details"
+    warn "the pool $want runs and is still getting ready (Docker, the gh login, the runner image; http://$addr/healthz answers HTTP $code): \"$BIN\" status shows its progress, and $logs the details"
   else
     warn "the pool does not answer on http://$addr/healthz yet; read $logs"
   fi
@@ -632,7 +636,7 @@ install_pool() {
     return
   fi
   act "render the launchd agent as $PLIST.new (logs in $LOG_DIR) and check it with plutil" stage_plist
-  if [ "$DRY" != 1 ]; then
+  if [ "$DRY" != 1 ] && [ -f "$PLIST" ]; then
     STOPPED=1
   fi
   act "stop a running pool, if any: kill -TERM <the pid launchctl print reports>, then wait until it has exited (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" stop_pool
@@ -674,12 +678,11 @@ check_unit_values() {
   done
 }
 
-# render_unit prints the unit. Adversary: a process of the installing user
-# without sudo, which could rewrite a staged unit file during the drain (up to
-# STOP_MINUTES) so that root installs a unit of its choosing, one with User=root
-# say. Anchor: the bytes go from the template read into memory before the drain,
-# through sed, to sudo tee; no user-writable file holds them between the render
-# and the install.
+# render_unit prints the unit from the template read into memory before the
+# drain. A staged unit file could be rewritten during the drain (up to
+# STOP_MINUTES) so that root installs another unit. Against another process of
+# the installing user this is hygiene, not a boundary: it can still write to
+# this pipe, or put its own sudo on PATH.
 render_unit() {
   printf '%s\n' "$UNIT_TMPL" | sed -e "s|@USER@|$(unit_escape "$ME")|g" \
     -e "s|@BIN@|$(unit_escape "$BIN")|g" -e "s|@PATH@|$(unit_escape "$UNIT_PATH")|g"
@@ -758,11 +761,11 @@ install_unit() {
   local addr="$1" mark
   check_unit_values
   say "the steps below run sudo for systemctl, install, tee and, if the journal needs it, journalctl"
-  if [ "$DRY" != 1 ]; then
+  if [ "$DRY" != 1 ] && [ -f "$UNIT" ]; then
     STOPPED=1
   fi
   act "stop a running pool, if any: sudo systemctl stop --no-block $SERVICE, then wait until systemctl is-active $SERVICE no longer says deactivating (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" unit_stop
-  act "renew sudo's credentials, which a long drain can outlast: sudo true" sudo true
+  act "renew sudo's credentials, which a long drain can outlast: sudo systemctl daemon-reload" sudo systemctl daemon-reload
   act "replace $BIN with the staged binary and write the unit (User=$ME), rendered in memory: sudo install -m 0644 /dev/null $UNIT, then sudo tee $UNIT" commit_unit
   act "load and start the unit: sudo systemctl daemon-reload, then sudo systemctl enable --now $SERVICE" start_unit
   STOPPED=0
@@ -811,7 +814,7 @@ uninstall_pool() {
 # there, removes the files, and names what it leaves.
 uninstall_tail() {
   if [ -x "$BIN" ]; then
-    act "delete $1 heartbeat variables ($BIN forget)" forget_heartbeats
+    act "delete $1 heartbeat variables (\"$BIN\" forget)" forget_heartbeats
   else
     warn "no binary at $BIN; skipping the heartbeat cleanup (the variables go stale within five minutes)"
   fi

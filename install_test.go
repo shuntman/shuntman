@@ -153,7 +153,7 @@ exit 0
 `,
 	// Before the agent is loaded, curl reaches the old pool for
 	// STUB_PORT_BUSY calls, then nothing listens (exit 7). Once it is loaded,
-	// /healthz reports STUB_NEW_VERSION, and STUB_KICKED_VERSION after a
+	// and STUB_NEW_SLOW polls have found nothing listening, /healthz reports STUB_NEW_VERSION, and STUB_KICKED_VERSION after a
 	// kickstart, once STUB_KICKED_SLOW polls have found nothing listening;
 	// "none" means nothing listens. The first STUB_NOT_READY polls after the
 	// load get v0.1.0 with HTTP 503, as from a pool that has bound the port
@@ -169,6 +169,8 @@ if [ -e "$STUB_LOG.loaded" ]; then
 		exit 0
 	fi
 	v="${STUB_NEW_VERSION:-v0.1.0}"
+	n=$(cat "$STUB_LOG.newslow" 2>/dev/null || echo "${STUB_NEW_SLOW:-0}")
+	if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$STUB_LOG.newslow"; exit 7; fi
 	if [ -e "$STUB_LOG.kicked" ] && [ -n "${STUB_KICKED_VERSION:-}" ]; then
 		v="$STUB_KICKED_VERSION"
 		n=$(cat "$STUB_LOG.slow" 2>/dev/null || echo "${STUB_KICKED_SLOW:-0}")
@@ -198,17 +200,19 @@ exec /bin/mv "$@"
 echo "plutil $*" >> "$STUB_LOG"
 exit "${STUB_PLUTIL_EXIT:-0}"
 `,
-	// sudo runs what it is given, after logging it.
+	// sudo runs what it is given, after logging it, as under a sudoers that
+	// names only the commands the installer says it runs.
 	"sudo": `#!/bin/sh
 echo "sudo $*" >> "$STUB_LOG"
+case "$1" in systemctl | install | tee | rm | journalctl) ;; *) echo "sudo: $1 is not allowed" >&2; exit 1 ;; esac
 SUDO_USER=dev
 export SUDO_USER
 exec "$@"
 `,
 	// is-active reports deactivating STUB_ACTIVE_POLLS times, then inactive;
 	// enable --now and restart start the new pool, as bootstrap and kickstart
-	// do for curl's stub; show names the pool's invocation, a new one after a
-	// restart.
+	// do for curl's stub; show names the pool's invocation: the old pool's
+	// before enable, and a new one after a restart.
 	"systemctl": `#!/bin/sh
 echo "systemctl $*" >> "$STUB_LOG"
 case "$1" in
@@ -222,7 +226,7 @@ is-active)
 	echo inactive; exit 3 ;;
 enable) touch "$STUB_LOG.loaded" ;;
 restart) touch "$STUB_LOG.kicked" ;;
-show) if [ -e "$STUB_LOG.kicked" ]; then echo inv2; else echo inv1; fi ;;
+show) if [ -e "$STUB_LOG.kicked" ]; then echo inv2; elif [ -e "$STUB_LOG.loaded" ]; then echo inv1; else echo inv0; fi ;;
 esac
 exit 0
 `,
@@ -1250,6 +1254,17 @@ func TestInstallStoppedLineOnlyWhenTrue(t *testing.T) {
 	if err != nil || strings.Contains(out, "is stopped") {
 		t.Fatalf("a good install: %v\n%s", err, out)
 	}
+	// a first install stopped no pool
+	e = newEnv(t)
+	e.vars["STUB_BOOTSTRAP_EXIT"] = "1"
+	if out, err := e.install(); err == nil || strings.Contains(out, "is stopped") {
+		t.Fatalf("a failed first install: %v\n%s", err, out)
+	}
+	e = linuxEnv(t, false)
+	e.vars["STUB_MV_FAIL"] = "1"
+	if out, err := e.install(); err == nil || strings.Contains(out, "draining the old pool") {
+		t.Fatalf("a failed first install on Linux: %v\n%s", err, out)
+	}
 	// failure before the unload: attestation
 	e = newEnv(t)
 	e.vars["STUB_VERIFY_EXIT"] = "1"
@@ -1418,6 +1433,18 @@ func TestInstallRequiresTheNewVersionOnHealthz(t *testing.T) {
 			t.Fatalf("%d restarts, want 1", n)
 		}
 	})
+	// The restart is waited for in full, however late it comes. Mutation: one
+	// wait for both ends with "does not answer" and never sees the new pool.
+	t.Run("an old version first answers on the last poll", func(t *testing.T) {
+		e := newEnv(t)
+		e.vars["STUB_NEW_SLOW"] = "29"
+		e.vars["STUB_NEW_VERSION"] = "v0.0.9"
+		e.vars["STUB_KICKED_VERSION"] = "v0.1.0"
+		out, err := e.install()
+		if err != nil || kicks(e.calls()) != 1 || !strings.Contains(out, "the pool v0.1.0 answers") || strings.Contains(out, "does not answer") {
+			t.Fatalf("%d restarts: %v\n%s", kicks(e.calls()), err, out)
+		}
+	})
 	t.Run("an old version keeps answering", func(t *testing.T) {
 		e := newEnv(t)
 		e.vars["STUB_NEW_VERSION"] = "v0.0.9"
@@ -1478,9 +1505,16 @@ func TestInstallRequiresTheNewVersionOnHealthz(t *testing.T) {
 		if err != nil || kicks(e.calls()) != 0 {
 			t.Fatalf("a pool still getting ready was restarted or failed (%d restarts): %v\n%s", kicks(e.calls()), err, out)
 		}
-		bin := filepath.Join(e.home, "Library", "Application Support", "shuntman", "bin", "shuntman")
-		if strings.Contains(out, "does not answer") || !strings.Contains(out, "the pool v0.1.0 runs and is still getting ready") || !strings.Contains(out, bin+" status") {
-			t.Errorf("the message does not say the pool is getting ready, with %s status:\n%s", bin, out)
+		if strings.Contains(out, "does not answer") || !strings.Contains(out, "the pool v0.1.0 runs and is still getting ready") {
+			t.Errorf("the message does not say the pool is getting ready:\n%s", out)
+		}
+		// The command it names runs when pasted: the path holds a space.
+		_, cmd, _ := strings.Cut(out, "answers HTTP 503): ")
+		cmd, _, _ = strings.Cut(cmd, " shows its progress")
+		paste := exec.Command("sh", "-c", cmd)
+		paste.Env = append(os.Environ(), "STUB_LOG="+e.log)
+		if b, err := paste.CombinedOutput(); err != nil || index(e.calls(), "shuntman status") < 0 {
+			t.Errorf("pasting %q: %v\n%s", cmd, err, b)
 		}
 	})
 	t.Run("a job named like a terminal line", func(t *testing.T) {
@@ -2150,7 +2184,7 @@ func TestLinuxInstallOrder(t *testing.T) {
 	for _, step := range []string{
 		"sudo systemctl stop --no-block shuntman",
 		"systemctl is-active shuntman",
-		"sudo true",
+		"sudo systemctl daemon-reload",
 		"mv -f " + e.linuxBin() + ".new " + e.linuxBin(),
 		"sudo install -m 0644 ",
 		"sudo systemctl daemon-reload",
@@ -2166,7 +2200,7 @@ func TestLinuxInstallOrder(t *testing.T) {
 	if n := strings.Count(strings.Join(calls, "\n"), "systemctl is-active"); n != 3 {
 		t.Errorf("%d is-active polls, want 3 (two deactivating, one inactive)", n)
 	}
-	if index(calls[:index(calls, "sudo true")], "mv ") >= 0 {
+	if index(calls[:index(calls, "sudo systemctl daemon-reload")], "mv ") >= 0 {
 		t.Error("the binary was replaced before the old pool stopped")
 	}
 	if !strings.Contains(out, "still waiting for the pool to finish its jobs") || !strings.Contains(out, "the pool "+"v0.1.0 answers") {
