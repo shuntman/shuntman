@@ -285,20 +285,20 @@ func flagSet(fs *flag.FlagSet, name string) bool {
 	return set
 }
 
-// discover sets up the GitHub side and runs one-shot discovery; false once it
-// has logged why it could not.
-func discover(ctx context.Context, svc services, log *slog.Logger) (forgetter, discovery.Result, bool) {
+// discover sets up the GitHub side and runs one-shot discovery; it logs an
+// error before it returns it.
+func discover(ctx context.Context, svc services, log *slog.Logger) (forgetter, discovery.Result, error) {
 	f, err := svc.newForgetter()
 	if err != nil {
 		log.Error("setting up", "error", err.Error())
-		return forgetter{}, discovery.Result{}, false
+		return forgetter{}, discovery.Result{}, err
 	}
 	res, err := discovery.Discover(ctx, f.source, discovery.Options{}, log)
 	if err != nil {
 		log.Error("discovering the repositories", "error", err.Error())
-		return forgetter{}, discovery.Result{}, false
+		return forgetter{}, discovery.Result{}, err
 	}
-	return f, res, true
+	return f, res, nil
 }
 
 func cmdForget(ctx context.Context, args []string, stdout, stderr io.Writer, svc services) int {
@@ -316,8 +316,8 @@ func cmdForget(ctx context.Context, args []string, stdout, stderr io.Writer, svc
 		log.Error("no heartbeat variable for this machine", "error", err.Error())
 		return exitError
 	}
-	f, res, ok := discover(ctx, svc, log)
-	if !ok {
+	f, res, err := discover(ctx, svc, log)
+	if err != nil {
 		return exitError
 	}
 	// A repository discovery could not judge just now may still hold the

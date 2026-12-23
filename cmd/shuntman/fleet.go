@@ -157,11 +157,14 @@ func cmdFleet(ctx context.Context, asJSON bool, stdout, stderr io.Writer, svc se
 	// Discovery's warnings carry a failed repository's reason; its skips of
 	// unserved repositories are not this command's business.
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	f, res, ok := discover(ctx, svc, log)
-	if !ok {
+	f, res, err := discover(ctx, svc, log)
+	if err != nil && !asJSON {
 		return exitError
 	}
 	out := fleetJSON{Machines: []fleetRow{}, Errors: []fleetError{}}
+	if err != nil { // of no repository, and on stderr already
+		out.Errors = append(out.Errors, fleetError{Error: clean(err.Error())})
+	}
 	fail := func(repo, msg string) {
 		e := fleetError{Repo: clean(repo), Error: clean(msg)}
 		out.Errors = append(out.Errors, e)

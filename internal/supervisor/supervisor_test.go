@@ -676,6 +676,9 @@ func TestStartupOutlastsAnUnreadableToken(t *testing.T) {
 		t.Fatalf("Run returned %v after %d token read(s)", *h.result, h.tok.readCount())
 	}
 	h.eventually("the lost login reported", func() bool { return !h.sup.Snapshot().Login })
+	if !h.sup.Snapshot().Starting {
+		t.Fatal("a pool that has not read Docker yet is not reported as starting")
+	}
 	select {
 	case <-serving:
 	default:
@@ -685,8 +688,8 @@ func TestStartupOutlastsAnUnreadableToken(t *testing.T) {
 	if waited := h.clock.Now().Sub(began); waited < 26*time.Minute+2*time.Minute {
 		t.Fatalf("served after %s, want the reads outlasting the old two-minute window", waited)
 	}
-	if !h.sup.Snapshot().Login {
-		t.Fatal("the login is still reported lost once a token was read")
+	if snap := h.sup.Snapshot(); !snap.Login || snap.Starting {
+		t.Fatalf("login %v, starting %v once a token was read and the pool serves", snap.Login, snap.Starting)
 	}
 }
 

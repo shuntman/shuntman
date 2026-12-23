@@ -211,6 +211,22 @@ func TestFleetErroredRepository(t *testing.T) {
 	}
 }
 
+// A failed listing is an error of no repository: --json still prints its
+// document, the table nothing. Mutation: returning before the document.
+func TestFleetListingFails(t *testing.T) {
+	const want = `{"machines":[],"errors":[{"repo":"","error":"listing private repositories: HTTP 502"}]}` + "\n"
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{{[]string{"status", "--machines", "--json"}, want}, {[]string{"status", "--machines"}, ""}} {
+		svc := fleetServices(t, &fakeSource{err: errors.New("HTTP 502")}, &fakeVars{})
+		code, stdout, stderr := do(t, svc, tc.args...)
+		if code != exitError || stdout != tc.want || strings.Count(stderr, "HTTP 502") != 1 {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q; want 1 and %q", tc.args, code, stdout, stderr, tc.want)
+		}
+	}
+}
+
 // --json is the documented shape, field for field; free is null when stale.
 func TestFleetJSON(t *testing.T) {
 	src := &fakeSource{repos: map[string]fakeRepo{

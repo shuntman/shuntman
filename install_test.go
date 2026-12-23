@@ -2346,8 +2346,14 @@ func TestLinuxUninstall(t *testing.T) {
 	if exists(e.unitPath()) || exists(e.linuxBin()) {
 		t.Errorf("unit %v, binary %v left", exists(e.unitPath()), exists(e.linuxBin()))
 	}
-	if !strings.Contains(out, "left in place: the cache in "+e.home+"/.cache/shuntman") || strings.Contains(out, "Library") {
-		t.Errorf("the uninstall names the wrong leftovers:\n%s", out)
+	if strings.Contains(out, "Library") {
+		t.Errorf("the uninstall names a Mac's paths:\n%s", out)
+	}
+	for _, left := range []string{"the cache in " + e.home + "/.cache/shuntman", "the pool's lines in the journal",
+		"the health token in " + e.home + "/.local/share/shuntman", "Docker images", "network shuntman-main", "base VMs"} {
+		if _, last, _ := strings.Cut(out, "left in place"); !strings.Contains(last, left) {
+			t.Errorf("the last line does not name %q:\n%s", left, out)
+		}
 	}
 }
 

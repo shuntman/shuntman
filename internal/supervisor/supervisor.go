@@ -300,6 +300,9 @@ type Snapshot struct {
 	VMSlots int  `json:"vm_slots"`
 	VMInUse int  `json:"vm_in_use"`
 	Docker  bool `json:"docker"`
+	// Starting is true until the pool has read Docker and prepared the runner
+	// image: Machine, the slots and Docker are not known before.
+	Starting bool `json:"starting,omitempty"`
 	// Login is false while the last read of the token from gh failed: the
 	// pool waits for gh and takes no jobs meanwhile.
 	Login bool `json:"login"`
@@ -1071,6 +1074,7 @@ func (s *Supervisor) Snapshot() Snapshot {
 		}
 	}
 	s.mu.Unlock()
+	snap.Starting = slots == nil
 	if slots != nil {
 		snap.Slots, snap.Free, snap.InUse, snap.Busy = slots.Cap(), s.free(slots), slots.InUse(), slots.Busy()
 	}
