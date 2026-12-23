@@ -45,9 +45,9 @@ VERSION=""
 # report the same once it is loaded.
 NEW_VERSION=""
 TMP=""
-# OLD_POOL is what the installer did to a running pool: "draining" once it
-# asked it to stop, "stopped" once it exited, empty before, without one, and
-# after the new one is loaded. A failure in between leaves no pool serving.
+# OLD_POOL is what the stop step left: "draining" once it asked a running pool
+# to stop, "stopped" once none runs, empty before it and after the new pool is
+# loaded. A failure in between leaves no pool serving.
 OLD_POOL=""
 
 say() { printf '%s\n' "$*"; }
@@ -117,7 +117,7 @@ cleanup() {
   [ "$rc" -ne 0 ] && [ "$UNINSTALL" = 0 ] || return 0
   case "$OLD_POOL" in
     draining) warn "shuntman: the old pool goes on draining, nothing restarts it, and the new one is not installed; rerun install.sh (CI falls back to hosted runners meanwhile)" ;;
-    stopped) warn "shuntman: the old pool is stopped and the new one is not running; rerun install.sh (CI falls back to hosted runners meanwhile)" ;;
+    stopped) warn "shuntman: no pool is running here; rerun install.sh (CI falls back to hosted runners meanwhile)" ;;
   esac
 }
 trap cleanup EXIT
@@ -445,12 +445,10 @@ stop_pool() {
   pid="$(pid_in "$out")"
   if [ -z "$pid" ]; then
     case "$out" in
-      *"state = running"*)
-        warn "launchd reports the pool running but no pid; unloading it with launchctl bootout, which gives it at most 60 s to finish its jobs"
-        OLD_POOL=stopped
-        ;;
+      *"state = running"*) warn "launchd reports the pool running but no pid; unloading it with launchctl bootout, which gives it at most 60 s to finish its jobs" ;;
       *) say "no pool is running" ;;
     esac
+    OLD_POOL=stopped
     return 0
   fi
   OLD_POOL=draining
@@ -705,14 +703,14 @@ unit_inactive() {
 unit_stop() {
   if [ ! -f "$UNIT" ]; then
     say "no pool is installed"
+    OLD_POOL=stopped
     return 0
   fi
-  local ran=draining
-  ! unit_inactive || ran=""
+  ! unit_inactive || OLD_POOL=stopped
   sudo systemctl stop --no-block "$SERVICE"
-  OLD_POOL="$ran"
+  OLD_POOL="${OLD_POOL:-draining}"
   wait_until "the pool to finish its jobs and exit" "the pool is still finishing its jobs @WAITED@s after it was asked to stop. Nothing was replaced or removed. systemd keeps draining it and does not restart it after (workflows fall back to hosted runners). Run this script again once 'systemctl is-active $SERVICE' no longer says deactivating" unit_inactive
-  [ -z "$OLD_POOL" ] || OLD_POOL=stopped
+  OLD_POOL=stopped
   say "the pool has stopped"
 }
 

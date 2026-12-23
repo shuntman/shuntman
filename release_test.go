@@ -96,8 +96,32 @@ esac
 		if (err == nil) != c.ok || built != c.ok {
 			t.Errorf("unattested %s: %v, wheels built %v, want %v\n%s%s", c.unattested, err, built, c.ok, out, log)
 		}
-		if !strings.Contains(string(log), "--pattern shuntman_1.2.3_*.tar.gz") || strings.Count(string(log), "--source-ref refs/tags/v1.2.3") == 0 {
+		if !strings.Contains(string(log), "--pattern shuntman_1.2.3_*.tar.gz") {
 			t.Errorf("the archives are not this tag's alone:\n%s", log)
 		}
+		for l := range strings.Lines(string(log)) {
+			if strings.HasPrefix(l, "gh attestation verify ") && !strings.HasSuffix(l, " --repo shuntman/shuntman --signer-workflow shuntman/shuntman/.github/workflows/release.yml --source-ref refs/tags/v1.2.3 --deny-self-hosted-runners\n") {
+				t.Errorf("not verified as install.sh does: %s", l)
+			}
+		}
+	}
+}
+
+// A platform's archive missing from the release stops the job: without this
+// the other wheels are published and nothing says that one is not. Mutation:
+// dropping the check builds the rest.
+func TestWheelsNeedEveryPlatform(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3")
+	}
+	dir := t.TempDir()
+	args := []string{"-I", "scripts/wheel.py", filepath.Join(dir, "wheels")}
+	for _, p := range []string{"darwin_amd64", "linux_amd64", "linux_arm64"} {
+		args = append(args, filepath.Join(dir, "shuntman_1.2.3_"+p+".tar.gz"))
+	}
+	out, err := exec.Command(python, args...).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "no archive for darwin_arm64") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

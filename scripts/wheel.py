@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Write a PyPI wheel for each release archive: the archive's own binary, so pip, pipx and uv
-install the binary the release attested.
+"""Write a PyPI wheel for each of a release's archives, one per platform: the archive's own
+binary, so pip, pipx and uv install the binary the release attested.
 
 Usage: python3 -I scripts/wheel.py OUT_DIR shuntman_<version>_<system>.tar.gz...
 
@@ -127,6 +127,9 @@ def wheel(archive, out_dir):
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         sys.exit(__doc__)
+    for system in PLATFORMS:
+        if not any(archive.endswith(f"_{system}.tar.gz") for archive in sys.argv[2:]):
+            sys.exit(f"wheel.py: no archive for {system}")
     os.makedirs(sys.argv[1], exist_ok=True)
     for archive in sys.argv[2:]:
         wheel(archive, sys.argv[1])

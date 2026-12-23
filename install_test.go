@@ -1213,13 +1213,16 @@ func TestInstallLintsThePlistBeforePlacingIt(t *testing.T) {
 	if exists(e.plistPath()+".new") || exists(e.binPath()+".new") {
 		t.Error("a staged file was left behind")
 	}
-	if strings.Contains(out, "the old pool is stopped") {
+	if strings.Contains(out, closingLine) {
 		t.Errorf("the output claims the pool was stopped:\n%s", out)
 	}
 }
 
-const strandedLine = "the old pool is stopped and the new one is not running; rerun install.sh (CI falls back to hosted runners meanwhile)"
+const strandedLine = "no pool is running here; rerun install.sh (CI falls back to hosted runners meanwhile)"
 const drainingLine = "the old pool goes on draining, nothing restarts it, and the new one is not installed; rerun install.sh (CI falls back to hosted runners meanwhile)"
+
+// closingLine is in both lines cleanup can end a failed install with.
+const closingLine = "rerun install.sh (CI falls back"
 
 // After the unload, a failing rename or load says so, and the old pool is gone.
 func TestInstallSaysWhenThePoolIsDown(t *testing.T) {
@@ -1255,18 +1258,18 @@ func TestInstallStoppedLineOnlyWhenTrue(t *testing.T) {
 	// success
 	e := newEnv(t)
 	out, err := e.install()
-	if err != nil || strings.Contains(out, "is stopped") {
+	if err != nil || strings.Contains(out, closingLine) {
 		t.Fatalf("a good install: %v\n%s", err, out)
 	}
-	// a first install stopped no pool, nor does its retry over the files the
-	// first attempt left
+	// a first install, and any retry, finds no pool running and leaves none: it
+	// says that, and nothing of an old pool
 	e = newEnv(t)
 	e.vars["STUB_BOOTSTRAP_EXIT"] = "1"
 	l := linuxEnv(t, false)
 	l.vars["STUB_ENABLE_EXIT"] = "1"
 	for _, try := range []string{"first install", "retry"} {
 		for _, e := range []*env{e, l} {
-			if out, err := e.install(); err == nil || strings.Contains(out, "the old pool") {
+			if out, err := e.install(); err == nil || !strings.Contains(out, strandedLine) || strings.Contains(out, "the old pool") {
 				t.Fatalf("a failed %s: %v\n%s", try, err, out)
 			}
 		}
@@ -1284,13 +1287,13 @@ func TestInstallStoppedLineOnlyWhenTrue(t *testing.T) {
 	e.placeLinux()
 	e.vars["STUB_ACTIVE_POLLS"] = "1000000"
 	e.vars["STUB_SUDO_EXIT"] = "1"
-	if out, err := e.install(); err == nil || strings.Contains(out, "the old pool") {
+	if out, err := e.install(); err == nil || strings.Contains(out, closingLine) {
 		t.Fatalf("a refused sudo: %v\n%s", err, out)
 	}
 	// failure before the unload: attestation
 	e = newEnv(t)
 	e.vars["STUB_VERIFY_EXIT"] = "1"
-	if out, err := e.install(); err == nil || strings.Contains(out, "is stopped") {
+	if out, err := e.install(); err == nil || strings.Contains(out, closingLine) {
 		t.Fatalf("verify failure: %v\n%s", err, out)
 	}
 	// the pool never finishes its drain: it is still running, so it is not
@@ -1299,7 +1302,7 @@ func TestInstallStoppedLineOnlyWhenTrue(t *testing.T) {
 	e.startPool(-1)
 	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "1"
 	out, err = e.install()
-	if err == nil || strings.Contains(out, "is stopped") || !strings.Contains(out, "is still finishing its jobs") {
+	if err == nil || strings.Contains(out, closingLine) || !strings.Contains(out, "is still finishing its jobs") {
 		t.Fatalf("timeout: %v\n%s", err, out)
 	}
 	// launchd keeps the agent after the bootout: the message says so itself
@@ -1307,7 +1310,7 @@ func TestInstallStoppedLineOnlyWhenTrue(t *testing.T) {
 	e.vars["STUB_PRINT_SUCCESSES"] = "1000000"
 	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "1"
 	out, err = e.install()
-	if err == nil || strings.Contains(out, "is stopped") || !strings.Contains(out, "launchd still has") {
+	if err == nil || strings.Contains(out, closingLine) || !strings.Contains(out, "launchd still has") {
 		t.Fatalf("launchd timeout: %v\n%s", err, out)
 	}
 	// uninstall has no new pool to miss
@@ -1315,7 +1318,7 @@ func TestInstallStoppedLineOnlyWhenTrue(t *testing.T) {
 	e.placeInstalled()
 	e.startPool(-1)
 	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "1"
-	if out, err := e.install("--uninstall"); err == nil || strings.Contains(out, "is stopped") {
+	if out, err := e.install("--uninstall"); err == nil || strings.Contains(out, closingLine) {
 		t.Fatalf("uninstall timeout: %v\n%s", err, out)
 	}
 }
@@ -1409,7 +1412,7 @@ func TestInstallGivesUpWhenTheAddressStaysTaken(t *testing.T) {
 	if newBin, _ := os.ReadFile(e.binPath()); !bytes.Equal(oldBin, newBin) {
 		t.Error("the binary was replaced while the old pool still answered")
 	}
-	if strings.Contains(out, "is stopped") {
+	if strings.Contains(out, closingLine) {
 		t.Errorf("a pool still answers, so it is not stopped:\n%s", out)
 	}
 }
@@ -1806,7 +1809,7 @@ func TestStopGivesUpWhenThePoolKeepsDraining(t *testing.T) {
 			if newBin, _ := os.ReadFile(e.binPath()); !bytes.Equal(oldBin, newBin) || !exists(e.plistPath()) {
 				t.Error("an installed file was replaced or removed under a draining pool")
 			}
-			if strings.Contains(out, "is stopped") {
+			if strings.Contains(out, closingLine) {
 				t.Errorf("the pool still runs, so it is not stopped:\n%s", out)
 			}
 		})
@@ -2238,8 +2241,8 @@ func TestLinuxStopGivesUpAndSaysSystemdDrains(t *testing.T) {
 	e.vars["STUB_ACTIVE_POLLS"] = "1000000"
 	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "1"
 	out, err := e.install()
-	if err == nil || !strings.Contains(out, "systemd keeps draining it") {
-		t.Fatalf("want a refusal, got %v\n%s", err, out)
+	if err == nil || !strings.Contains(out, "systemd keeps draining it") || strings.Contains(out, closingLine) {
+		t.Fatalf("want a refusal in its own words alone, got %v\n%s", err, out)
 	}
 	if index(e.calls(), "mv ") >= 0 || index(e.calls(), "sudo install ") >= 0 {
 		t.Errorf("files were replaced under a draining pool: %v", e.calls())

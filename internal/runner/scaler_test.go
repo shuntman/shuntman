@@ -697,8 +697,10 @@ func TestParkedGiveUpStopsTheRunner(t *testing.T) {
 }
 
 // A stop whose removal fails retries until it succeeds, while the scaler
-// drains too, then frees the slot and closes the hold. Each new cause is
-// logged once. Mutation: a single try leaves the slot and no Unbind, or one remove.
+// drains too, then frees the slot and closes the hold. The failure is logged
+// at first and then hourly, though its text differs at every try, as limactl's
+// does. Mutation: a single try leaves the slot and no Unbind, or one remove;
+// logging each new text logs every try.
 func TestFailedStopRetriesTheRemoval(t *testing.T) {
 	for _, drain := range []bool{false, true} {
 		a, w := newFakeAdmit(), &fakeWaker{}
@@ -708,16 +710,14 @@ func TestFailedStopRetriesTheRemoval(t *testing.T) {
 			c.Log = slog.New(slog.NewTextHandler(&logs, nil))
 		})
 		var mu sync.Mutex
-		fails := 3
+		const tries = 1000 // 5 s apart: 83 minutes
+		fails := tries
 		h.docker.removeErr = func(string) error {
 			mu.Lock()
 			defer mu.Unlock()
 			if fails > 0 {
 				fails--
-				if fails == 0 {
-					return errors.New("removal in progress")
-				}
-				return errors.New("daemon unavailable")
+				return fmt.Errorf("try %d: daemon unavailable", tries-fails)
 			}
 			return nil
 		}
@@ -729,13 +729,11 @@ func TestFailedStopRetriesTheRemoval(t *testing.T) {
 		a.answers <- false
 		eventually(t, "the runner is released", func() bool { return h.scaler.slots.InUse() == 0 })
 		h.scaler.Wait()
-		if got := h.docker.removed(); len(got) != 4 || !slices.Equal(a.unbound(), []string{name}) {
-			t.Fatalf("drain %v: removes %v, unbound %v; want 4 removes of %s and its Unbind", drain, got, a.unbound(), name)
+		if got := h.docker.removed(); len(got) != tries+1 || !slices.Equal(a.unbound(), []string{name}) {
+			t.Fatalf("drain %v: %d removes, unbound %v; want %d removes of %s and its Unbind", drain, len(got), a.unbound(), tries+1, name)
 		}
-		for _, cause := range []string{"daemon unavailable", "removal in progress"} {
-			if n := strings.Count(logs.String(), cause); n != 1 {
-				t.Fatalf("drain %v: %q was logged %d times, want once", drain, cause, n)
-			}
+		if n := strings.Count(logs.String(), "daemon unavailable"); n != 2 || !strings.Contains(logs.String(), "try 721: ") {
+			t.Fatalf("drain %v: %d failures logged, want the first and the one an hour later:\n%s", drain, n, logs.String())
 		}
 	}
 }
