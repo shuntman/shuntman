@@ -332,6 +332,9 @@ type ProjectHealth struct {
 	// NotInstalled marks a docker-class entry on a Mac without limactl: it
 	// serves no docker jobs, and that is no fault (Healthy stays true).
 	NotInstalled bool `json:"not_installed,omitempty"`
+	// Unserved marks a repository listed only for its malformed marker. The
+	// health body without the token leaves it out.
+	Unserved bool `json:"-"`
 	// Stuck is the jobs the queued-job watch reports (queued.go); absent
 	// when there are none.
 	Stuck []StuckJob `json:"stuck,omitempty"`
@@ -1078,7 +1081,7 @@ func (s *Supervisor) Snapshot() Snapshot {
 	}
 	for _, repo := range slices.Sorted(maps.Keys(s.invalid)) {
 		if s.projects[repo] == nil { // else it still drains, and says so
-			gone = append(gone, ProjectHealth{Repo: repo, Reason: "invalid marker: " + s.invalid[repo].Error(), Class: "setup"})
+			gone = append(gone, ProjectHealth{Repo: repo, Reason: fmt.Sprintf("invalid marker: %.300s", s.invalid[repo]), Class: "setup", Unserved: true})
 		}
 	}
 	s.mu.Unlock()

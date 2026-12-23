@@ -70,11 +70,15 @@ func authorized(r *http.Request, token string) bool {
 
 // Redact is the Snapshot without what one project must not read of another:
 // each reason is cut to its class, and the image and the stuck jobs are left
-// out. The pool's own state, the repositories and the counts stay.
+// out, and so is a repository the pool does not serve. The pool's own state,
+// the other repositories and the counts stay.
 func Redact(s supervisor.Snapshot) supervisor.Snapshot {
 	s.Redacted = true
 	projects := make([]supervisor.ProjectHealth, 0, len(s.Projects))
 	for _, p := range s.Projects {
+		if p.Unserved {
+			continue
+		}
 		p.Reason, p.Image, p.Stuck = p.Class, "", nil
 		projects = append(projects, p)
 	}

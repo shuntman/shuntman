@@ -477,9 +477,9 @@ Without robosled the jobs run at once, and so they do with one that refuses the 
   counts the parked time but does not end the park.
 - **Unbudgeted.** A runner is woken without the budget, and the rest stays as it is, when the request
   ended before it was admitted (`exit 70`, `exit 75` for a cancelled ticket), closed its output
-  without a grant and lived on for 30 seconds (`no grant`), robosled could not be started for a passing cause such as too many open files (`start`), or robosled granted it outside the budget; `shuntman status` shows `robosled: parked 0, held 1, unbudgeted 1 (exit 75)`. Three
+  without a grant and lived on for 30 seconds (`no grant`), robosled could not be started because the machine was out of file descriptors, processes or memory (`start`), or robosled granted it outside the budget; `shuntman status` shows `robosled: parked 0, held 1, unbudgeted 1 (exit 75)`. Three
   causes turn the budget off for the whole class and wake every parked runner: no robosled found or the
-  found one could not be run (`not-installed`), one that may not or cannot be executed (`start`), and a robosled
+  found one could not be run (`not-installed`), any other failure to start it (`start`), and a robosled
   that refuses the request's command line: a flag, a size or a label (`robosled-too-old`). Runners then start unparked, as without
   robosled; `shuntman status` shows `robosled: off, jobs run without the memory budget:` with the cause in
   words and the reason in parentheses, and `/healthz` shows `"state":"unbudgeted"` with the reason.

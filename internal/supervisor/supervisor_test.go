@@ -1098,7 +1098,8 @@ func TestMarkerArchitectureChangeDrainsAndStarts(t *testing.T) {
 
 // A repository whose marker is malformed is not served, and the snapshot says
 // so with the value at fault, until the marker is mended. Mutation: dropping
-// the entry leaves the reason to the log alone.
+// the entry leaves the reason to the log alone. A huge value is cut, since
+// shuntman status reads 1 MiB for the whole pool.
 func TestMalformedMarkerIsShown(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
 	good := h.gh.repos[alphaRepo].marker
@@ -1106,11 +1107,18 @@ func TestMalformedMarkerIsShown(t *testing.T) {
 	h.start()
 	h.eventually("the marker's fault shown", func() bool {
 		p, ok := h.health(alphaRepo)
-		return ok && !p.Healthy && p.Class == "setup" && strings.Contains(p.Reason, `invalid marker: marker machines: "alpha" must be`)
+		return ok && !p.Healthy && p.Unserved && p.Class == "setup" && strings.Contains(p.Reason, `invalid marker: marker machines: "alpha" must be`)
 	})
 	if h.actions.ScaleSet(alphaSet) != nil {
 		t.Fatal("a repository with a malformed marker is served")
 	}
+	h.gh.edit(func() {
+		h.gh.repos[alphaRepo].marker = strings.Replace(good, `{`, `{"machines":["`+strings.Repeat("a", 1<<20)+`"],`, 1)
+	})
+	h.eventually("a huge value cut", func() bool {
+		p, _ := h.health(alphaRepo)
+		return strings.Contains(p.Reason, "aaaaaaaaaa") && len(p.Reason) < 400
+	})
 	h.gh.edit(func() { h.gh.repos[alphaRepo].marker = good })
 	h.eventually("alpha healthy, its only entry", func() bool { return h.healthy(alphaRepo) && len(h.sup.Snapshot().Projects) == 1 })
 }

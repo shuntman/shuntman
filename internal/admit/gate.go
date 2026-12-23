@@ -7,9 +7,9 @@
 // A request can only fail towards waking the runner without the budget, never
 // towards a job left parked: a grant robosled gives outside the budget, a
 // request that ends before it is admitted and a passing failure to start one
-// each wake that one runner unbudgeted. Only a robosled that is missing, cannot
-// be executed or refuses the request's command line latches the gate off until
-// the binary changes.
+// each wake that one runner unbudgeted. A robosled that is missing, fails to
+// start for any other cause or refuses the request's command line latches the
+// gate off until the binary changes.
 package admit
 
 import (
@@ -205,9 +205,9 @@ func (g *Gate) Bind(ctx context.Context, runner string, queued time.Time) bool {
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			g.latch(ReasonNotInstalled, err)
-		case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.ENOEXEC):
+		case !passing(err):
 			g.latch(ReasonStart, err)
-		case ctx.Err() == nil: // out of descriptors, say: the next start may do
+		case ctx.Err() == nil:
 			g.unbudgeted(runner, ReasonStart, slog.String("error", err.Error()))
 		}
 		return ctx.Err() == nil
@@ -250,6 +250,12 @@ func (g *Gate) Bind(ctx context.Context, runner string, queued time.Time) bool {
 			return false
 		}
 	}
+}
+
+// passing reports whether a failed start says nothing about robosled: the
+// machine was out of descriptors, processes or memory, and the next may do.
+func passing(err error) bool {
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.ENOMEM)
 }
 
 // admitted records an admission, unless ctx ended first: then the hold is
