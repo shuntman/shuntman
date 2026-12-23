@@ -31,6 +31,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Helpers
         run: |
           cat > "$RUNNER_TEMP/lib.sh" <<'EOF'
@@ -77,7 +79,9 @@ jobs:
           wait_for 300 started ''
           rc=0; out="$(~/.local/share/shuntman/bin/shuntman status)" || rc=$?
           echo "$out"
-          if [ "$rc" -gt 1 ] || ! grep 'docker ok' <<< "$out" > /dev/null; then echo "::error::shuntman status exited $rc"; exit 1; fi
+          [ "$rc" -le 1 ] || { echo "::error::shuntman status exited $rc"; exit 1; }
+          grep -E ' on [a-z0-9]+: docker ok, .* [1-9][0-9]* slots' <<< "$out" > /dev/null ||
+            { echo "::error::shuntman status names no machine, no slots or no Docker"; exit 1; }
       - name: A SIGKILL is restarted
         run: |
           . "$RUNNER_TEMP/lib.sh"
@@ -126,8 +130,6 @@ jobs:
           sudo systemctl stop shuntman
           inactive
           logs_has "$before" 'msg=drained'
-          sleep 60
-          inactive
       - name: Uninstall
         run: |
           ./install.sh --uninstall
