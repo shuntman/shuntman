@@ -400,6 +400,8 @@ type Supervisor struct {
 	// public lists, by project key, the projects drained because their
 	// repository turned public, until the repository is served again.
 	public map[string]ProjectHealth
+	// invalid is the last discovery's malformed markers, by repository.
+	invalid map[string]error
 	// survivors are the runners of a previous run still running at start, by
 	// runner name (survivors.go).
 	survivors map[string]*survivor
@@ -873,6 +875,7 @@ func (s *Supervisor) discover(ctx, life context.Context) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.invalid = res.Invalid
 	for key, pr := range s.projects {
 		if want[key] || res.Errored[pr.repo] != nil || pr.isDraining() {
 			continue
@@ -1071,6 +1074,11 @@ func (s *Supervisor) Snapshot() Snapshot {
 	for _, key := range slices.Sorted(maps.Keys(s.public)) {
 		if s.projects[key] == nil {
 			gone = append(gone, s.public[key])
+		}
+	}
+	for _, repo := range slices.Sorted(maps.Keys(s.invalid)) {
+		if s.projects[repo] == nil { // else it still drains, and says so
+			gone = append(gone, ProjectHealth{Repo: repo, Reason: "invalid marker: " + s.invalid[repo].Error(), Class: "setup"})
 		}
 	}
 	s.mu.Unlock()

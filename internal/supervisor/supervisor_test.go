@@ -1095,3 +1095,22 @@ func TestMarkerArchitectureChangeDrainsAndStarts(t *testing.T) {
 	h.gh.edit(func() { h.gh.repos[alphaRepo].marker = marker() })
 	h.eventually("alpha served again", func() bool { return h.healthy(alphaRepo) })
 }
+
+// A repository whose marker is malformed is not served, and the snapshot says
+// so with the value at fault, until the marker is mended. Mutation: dropping
+// the entry leaves the reason to the log alone.
+func TestMalformedMarkerIsShown(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	good := h.gh.repos[alphaRepo].marker
+	h.gh.repos[alphaRepo].marker = strings.Replace(good, `{`, `{"machines":["alpha"],`, 1)
+	h.start()
+	h.eventually("the marker's fault shown", func() bool {
+		p, ok := h.health(alphaRepo)
+		return ok && !p.Healthy && p.Class == "setup" && strings.Contains(p.Reason, `invalid marker: marker machines: "alpha" must be`)
+	})
+	if h.actions.ScaleSet(alphaSet) != nil {
+		t.Fatal("a repository with a malformed marker is served")
+	}
+	h.gh.edit(func() { h.gh.repos[alphaRepo].marker = good })
+	h.eventually("alpha healthy, its only entry", func() bool { return h.healthy(alphaRepo) && len(h.sup.Snapshot().Projects) == 1 })
+}

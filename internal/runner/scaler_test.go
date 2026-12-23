@@ -307,11 +307,15 @@ func TestFailedRemoveKeepsTheRunnerForTheNextCall(t *testing.T) {
 	var logs bytes.Buffer
 	h := newHarnessWith(slots, func(c *ScalerConfig) { c.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
 	desired(t, h.scaler, 1)
+	// A lookup that failed before does not hide the removal's failure.
+	h.registry.lookupErr = errors.New("github: server error")
+	desired(t, h.scaler, 0)
+	h.registry.lookupErr = nil
 	h.docker.removeErr = func(string) error { return errors.New("daemon unavailable") }
 	desired(t, h.scaler, 0)
 	desired(t, h.scaler, 0)
-	if n := strings.Count(logs.String(), "daemon unavailable"); n != 1 {
-		t.Fatalf("%d warnings for two calls, want one", n)
+	if l := logs.String(); strings.Count(l, "server error") != 1 || strings.Count(l, "daemon unavailable") != 1 {
+		t.Fatalf("logged %q, want one warning for each step", l)
 	}
 	if slots.InUse() != 1 || h.scaler.Idle() != 1 {
 		t.Fatalf("in use %d idle %d after a failed remove, want 1 1", slots.InUse(), h.scaler.Idle())

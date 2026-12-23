@@ -191,8 +191,8 @@ type Scaler struct {
 	draining bool
 	// parked ends each parked runner's context, by name.
 	parked map[string]context.CancelFunc
-	// reapFailures is each idle runner's failing reaps, by name.
-	reapFailures map[string]FailureLog
+	// reapFailures is each idle runner's failing reaps, by name and step.
+	reapFailures map[string]map[string]FailureLog
 	// noJob counts the runners in a row that went away without ever
 	// reporting a job: a container that exited idle, or a start that failed
 	// after its JIT configuration was minted. Any job report clears it.
@@ -229,7 +229,7 @@ func NewScaler(cfg ScalerConfig) *Scaler {
 		runners:    map[string]runnerState{},
 		parked:     map[string]context.CancelFunc{},
 
-		reapFailures: map[string]FailureLog{},
+		reapFailures: map[string]map[string]FailureLog{},
 	}
 }
 
@@ -603,17 +603,20 @@ func (s *Scaler) keepBusy(name string) {
 
 // keepIdle returns a runner whose reaping failed to idle, for the next call,
 // unless its container exited meanwhile. What failed is logged as FailureLog
-// says, since every call tries again.
+// says, each step by itself, since every call tries again.
 func (s *Scaler) keepIdle(name, what string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if st, ok := s.runners[name]; ok && st == stateReaping {
 		s.runners[name] = stateIdle
-		failures := s.reapFailures[name]
+		if s.reapFailures[name] == nil {
+			s.reapFailures[name] = map[string]FailureLog{}
+		}
+		failures := s.reapFailures[name][what]
 		if failures.Failed(s.clock.Now()) {
 			s.log.Warn(what, slog.String("runner", name), slog.String("error", err.Error()))
 		}
-		s.reapFailures[name] = failures
+		s.reapFailures[name][what] = failures
 	}
 }
 

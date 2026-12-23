@@ -482,7 +482,8 @@ func TestStartFailureIsUnbudgeted(t *testing.T) {
 		reason string
 	}{
 		{&fs.PathError{Op: "fork/exec", Path: "/x/robosled", Err: fs.ErrNotExist}, ReasonNotInstalled},
-		{errors.New("too many open files"), ReasonStart},
+		{&fs.PathError{Op: "fork/exec", Path: "/x/robosled", Err: fs.ErrPermission}, ReasonStart},
+		{&fs.PathError{Op: "fork/exec", Path: "/x/robosled", Err: syscall.ENOEXEC}, ReasonStart},
 	} {
 		r := newRig(t)
 		r.robosled.err = c.err
@@ -495,6 +496,28 @@ func TestStartFailureIsUnbudgeted(t *testing.T) {
 		if h := r.gate.Health(); h.State != "unbudgeted" || h.Reason != c.reason {
 			t.Fatalf("health = %+v, want unbudgeted, %s", h, c.reason)
 		}
+	}
+}
+
+// A start that fails for want of a process or a descriptor costs that runner
+// its budget, not the class: the next one asks robosled again. Mutation:
+// latching on every start error.
+func TestTransientStartFailureCostsOneRunner(t *testing.T) {
+	r := newRig(t)
+	var logs bytes.Buffer // read only after Bind
+	r.gate.log = slog.New(slog.NewTextHandler(&logs, nil))
+	r.robosled.err = &fs.PathError{Op: "fork/exec", Path: "/x/robosled", Err: syscall.EMFILE}
+	if !answer(t, r.bind(context.Background(), "r1")) || !strings.Contains(logs.String(), "too many open files") {
+		t.Fatalf("Bind = false, or no cause in %q", logs.String())
+	}
+	if h := r.gate.Health(); h.State != "held" || h.Unbudgeted != 1 || h.LastUnbudgeted != ReasonStart {
+		t.Fatalf("health = %+v, want r1 alone without the budget", h)
+	}
+	r.robosled.err = nil
+	got := r.bind(context.Background(), "r2")
+	r.robosled.next(t).admit(Grant{Hold: "h"})
+	if !answer(t, got) || r.gate.Health().Unbudgeted != 1 {
+		t.Fatalf("health = %+v, want r2 within the budget", r.gate.Health())
 	}
 }
 
