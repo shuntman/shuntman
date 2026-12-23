@@ -375,7 +375,7 @@ func TestDetectOnLinux(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mac := hmac.New(sha256.New, ownerKey)
+	mac := hmac.New(sha256.New, []byte(ownerKey))
 	mac.Write([]byte(id))
 	// 32 GiB and 16 CPUs give 6 slots on Linux, 7 on a Mac.
 	if want := "cibox-" + hex.EncodeToString(mac.Sum(nil))[:8]; m.Name != "cibox" || m.Owner != want || m.Slots != 6 {

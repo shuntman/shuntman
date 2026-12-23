@@ -196,14 +196,14 @@ func TestFleetErroredRepository(t *testing.T) {
 	if !slices.Equal(vars.read, []string{"example/alpha"}) {
 		t.Errorf("read %v, want example/alpha only", vars.read)
 	}
-	if !strings.Contains(stderr, `example/fl\u001baky`) || strings.ContainsRune(stderr+stdout, 0x1b) {
-		t.Errorf("stderr %q: want the repository named, with the escape made harmless", stderr)
+	if strings.Count(stderr, "\n") != 1 || !strings.Contains(stderr, `example/fl\x1baky`) || !strings.Contains(stderr, "HTTP 502") || strings.ContainsRune(stderr+stdout, 0x1b) {
+		t.Errorf("stderr %q: want one line with the repository and the reason, with the escape made harmless", stderr)
 	}
 	var got fleetJSON
 	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
 		t.Fatalf("stdout %q: %v", stdout, err)
 	}
-	if len(got.Errors) != 1 || got.Errors[0].Repo != `example/fl\u001baky` || got.Errors[0].Error == "" {
+	if len(got.Errors) != 1 || got.Errors[0].Repo != `example/fl\u001baky` || !strings.Contains(got.Errors[0].Error, "HTTP 502") {
 		t.Errorf("errors %+v, want example/fl\\u001baky with a reason", got.Errors)
 	}
 	if len(got.Machines) != 1 || got.Machines[0].Machine != "EXAMPLEMAC" {

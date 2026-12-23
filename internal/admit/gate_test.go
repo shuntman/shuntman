@@ -654,6 +654,37 @@ func TestStartProcReadsTheLine(t *testing.T) {
 	}
 }
 
+// A withdrawn request logs nothing; a child that ignores the withdrawal is
+// killed after withdrawGrace. Mutation: no kill leaves it running; logging
+// exit 130 logs a withdrawal.
+func TestWithdrawEndsTheChild(t *testing.T) {
+	defer func(d time.Duration) { withdrawGrace = d }(withdrawGrace)
+	withdrawGrace = 200 * time.Millisecond
+	for trap, want := range map[string]int{"exit 130": 130, ":": -1} {
+		var logs bytes.Buffer // read only after Done
+		path := filepath.Join(t.TempDir(), "robosled")
+		script := "#!/bin/sh\ntrap '" + trap + "' INT\necho waiting >&2\necho ready\nwhile :; do sleep 0.05; done\n"
+		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p, err := StartProc(slog.New(slog.NewTextHandler(&logs, nil)))(path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-p.Admitted() // "ready" is no grant: the trap is set
+		p.Withdraw()
+		select {
+		case s := <-p.Done():
+			if s != want || logs.Len() != 0 {
+				t.Errorf("trap %q: exit %d, logged %q; want %d and nothing", trap, s, logs.String(), want)
+			}
+		case <-time.After(3 * time.Second):
+			_ = p.(*proc).cmd.Process.Kill()
+			t.Errorf("trap %q: the child outlived its withdrawal", trap)
+		}
+	}
+}
+
 // fakeStatus writes a robosled that prints body for `status --json`, after
 // sleeping when body is "sleep", and records each `cancel <id>`.
 func fakeStatus(t *testing.T, body string) (path, cancelled string) {

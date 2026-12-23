@@ -577,6 +577,18 @@ func TestCleanupAfterACancelRunsOnALiveContext(t *testing.T) {
 	}
 }
 
+// Remove's caller retries and logs the error itself; a log line here would
+// repeat at every retry.
+func TestAFailedRemoveIsTheCallersToLog(t *testing.T) {
+	f := &fakeLima{fail: map[string]error{"delete": errors.New("limactl failed")}}
+	var logs bytes.Buffer
+	b := backend(f, 50)
+	b.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	if err := b.Remove(context.Background(), "r"); err == nil || logs.Len() != 0 {
+		t.Fatalf("err %v, logged %q; want the error alone", err, logs.String())
+	}
+}
+
 func TestADeleteIsBounded(t *testing.T) {
 	f := &fakeLima{holdDelete: true}
 	b := backend(f, 50)

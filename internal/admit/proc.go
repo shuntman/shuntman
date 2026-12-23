@@ -10,10 +10,15 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 )
 
 // exitWithdrawn is robosled's exit status after a Withdraw.
 const exitWithdrawn = 130
+
+// withdrawGrace is how long a withdrawn child has to end before it is killed.
+// A variable so tests can shorten it.
+var withdrawGrace = 30 * time.Second
 
 // line is the hold's protocol line.
 type line struct {
@@ -108,8 +113,12 @@ func parseGrant(text string) (Grant, bool) {
 func (p *proc) Admitted() <-chan Grant { return p.admitted }
 func (p *proc) Done() <-chan int       { return p.done }
 
-// Withdraw sends SIGINT to robosled.
-func (p *proc) Withdraw() { _ = p.cmd.Process.Signal(os.Interrupt) }
+// Withdraw sends SIGINT to robosled, and kills one that ignores it. Once the
+// child is reaped neither signals anything.
+func (p *proc) Withdraw() {
+	_ = p.cmd.Process.Signal(os.Interrupt)
+	time.AfterFunc(withdrawGrace, func() { _ = p.cmd.Process.Kill() })
+}
 
 // Close closes the hold's stdin.
 func (p *proc) Close() { p.closeOnce.Do(func() { _ = p.stdin.Close() }) }

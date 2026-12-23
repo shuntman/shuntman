@@ -58,7 +58,7 @@ type Config struct {
 	Log *slog.Logger
 }
 
-// Run beats once at once and then every cfg.Every, until ctx ends or Fatal
+// Run beats once at once and then cfg.Every after the last beat, until ctx ends or Fatal
 // reports a lost login. A beat writes the variable of this machine to every
 // healthy project, and only while Docker answers and the pool is not in probe
 // mode (a probe serves a repository under its own names and must not attract
@@ -90,10 +90,9 @@ func Run(ctx context.Context, cfg Config) {
 			}
 			continue
 		case <-next:
-			next = after(cfg.Every)
 		case <-soon:
-			soon = nil
 		}
+		next, soon = after(cfg.Every), nil // whichever came, this beat serves both
 		last = now()
 		if beat(ctx, cfg, now, log) {
 			return

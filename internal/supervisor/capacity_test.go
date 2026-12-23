@@ -78,3 +78,26 @@ func TestCapacityCountsTheProjectsSurvivors(t *testing.T) {
 	h.docker.exit(survivorA)
 	h.eventually("beta advertises 2 once the survivor exits", func() bool { return h.actions.Capacity(betaSet) == "2" })
 }
+
+// The last free slot taken, then given back, each wake the heartbeat, so the
+// other machines hear within wakeGap. Mutation: dropping the send in
+// capacities.
+func TestFreeSlotsCrossingZeroWakesTheHeartbeat(t *testing.T) {
+	h := newHarness(t, 1, 1000, "alpha")
+	h.start()
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	woken := func(what string) {
+		t.Helper()
+		select {
+		case <-h.sup.Wake():
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no wake once the last slot was %s", what)
+		}
+	}
+	h.actions.Assign(alphaSet, 1)
+	woken("taken")
+	h.actions.ClearBusy()
+	h.eventually("a runner", func() bool { return len(h.docker.runners(h.imageOf("alpha"))) == 1 })
+	h.docker.exitAll()
+	woken("freed")
+}

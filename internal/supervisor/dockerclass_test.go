@@ -1238,7 +1238,8 @@ func TestAdmissionWakesTheRunner(t *testing.T) {
 	h.eventually("the hold closed at the exit", func() bool { _, closed := req.counts(); return closed == 1 })
 }
 
-// 70 wakes the runner without the budget; 64 latches the gate and wakes it.
+// 70 wakes the runner without the budget; 64 latches the gate and wakes every
+// parked runner, the one still waiting too.
 func TestFailOpenWakesParkedRunners(t *testing.T) {
 	h, _ := containerGated(t, 10)
 	h.actions.Assign(alphaSet, 1)
@@ -1247,11 +1248,15 @@ func TestFailOpenWakesParkedRunners(t *testing.T) {
 		p, _ := h.health(alphaRepo)
 		return len(h.docker.execed()) == 1 && p.Robosled.Unbudgeted == 1
 	})
-	h.actions.Assign(alphaSet, 1)
+	h.docker.exitAll()
+	h.actions.ClearBusy()
+	h.eventually("both slots free", func() bool { return h.sup.Snapshot().InUse == 0 })
+	h.actions.Assign(alphaSet, 2)
+	h.robosled.next(t)
 	h.robosled.next(t).end(64)
-	h.eventually("woken, latched", func() bool {
+	h.eventually("both woken, latched", func() bool {
 		p, _ := h.health(alphaRepo)
-		return len(h.docker.execed()) == 2 && p.Robosled.State == "unbudgeted"
+		return len(h.docker.execed()) == 3 && p.Robosled.State == "unbudgeted"
 	})
 }
 
@@ -1322,11 +1327,14 @@ func TestAdmitsReadFailureDoesNotLatch(t *testing.T) {
 	if p, _ := h.health(alphaRepo); p.Robosled.State == "unbudgeted" {
 		t.Fatalf("latched: %+v", *p.Robosled)
 	}
-	// Dozens of reads failed: one line says why the cap is off, one that it is back.
+	// Dozens of reads failed: one line for each cause says why the cap is off,
+	// and one that it is back.
+	set("not json")
+	h.eventually("the new cause logged", func() bool { return h.logged("invalid character") })
 	set(roomy)
 	h.eventually("the recovery logged", func() bool { return h.logged("reading robosled's status again") })
-	if l := h.linesWith("reading robosled's status failed"); len(l) != 1 || !strings.Contains(l[0], "mem.admits_mib") {
-		t.Fatalf("failure lines %q, want one with its cause", l)
+	if l := h.linesWith("reading robosled's status failed"); len(l) != 2 || !strings.Contains(l[0], "mem.admits_mib") {
+		t.Fatalf("failure lines %q, want one for each cause", l)
 	}
 }
 

@@ -408,7 +408,7 @@ func TestDiscoverOneRepositoryFailingNeverAbortsTheOthers(t *testing.T) {
 			if len(got) != 1 || got[0].Repo != "o/alpha" {
 				t.Fatalf("projects = %+v, want only o/alpha", got)
 			}
-			if strings.Join(res.Errored, ",") != "o/broken" {
+			if len(res.Errored) != 1 || res.Errored["o/broken"] == nil {
 				t.Fatalf("errored = %v, want o/broken: its state is unknown, not absent", res.Errored)
 			}
 			if !strings.Contains(buf.String(), "o/broken") || !strings.Contains(buf.String(), "403") {
@@ -660,7 +660,7 @@ func TestCacheNeverKeepsAFailedRead(t *testing.T) {
 	src.listing[0].PushedAt = time.Unix(1, 0)
 	src.fileErr = map[string]error{"o/alpha@main": errors.New("502 Bad Gateway")}
 	res := pass(t, src, c)
-	if len(res.Projects) != 0 || strings.Join(res.Errored, ",") != "o/alpha" {
+	if len(res.Projects) != 0 || res.Errored["o/alpha"] == nil {
 		t.Fatalf("got %+v, want o/alpha errored", res)
 	}
 	src.reset()

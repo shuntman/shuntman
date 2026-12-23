@@ -377,7 +377,7 @@ func (c *fakeClock) pending() int {
 }
 
 // A wake 5 s after a beat brings the next one forward to 15 s; without a wake
-// the next comes 120 s after the last.
+// the next comes 120 s after the last, a woken one included.
 func TestHeartbeatOnFreeChange(t *testing.T) {
 	clock := &fakeClock{now: time.Unix(1_800_000_000, 0)}
 	snap := &fakeSnap{snap: snapshot(2, project("example/alpha", true))}
@@ -393,16 +393,17 @@ func TestHeartbeatOnFreeChange(t *testing.T) {
 		t.Fatalf("%d writes 14 s after the first beat, want 1", n)
 	}
 	clock.advance(time.Second)
-	waitFor(t, "a beat 15 s after the first", func() bool { return len(vars.all()) == 2 && clock.pending() == 1 })
+	waitFor(t, "a beat 15 s after the first", func() bool { return len(vars.all()) == 2 && clock.pending() == 2 })
 	if w := vars.all()[1]; w.value != "1800000015 2 0 amd64" {
 		t.Fatalf("value = %q, want the beat at 15 s", w.value)
 	}
-	clock.advance(104 * time.Second)
+	clock.advance(119 * time.Second)
+	time.Sleep(20 * time.Millisecond) // a beat at 120 s would show by now
 	if n := len(vars.all()); n != 2 {
-		t.Fatalf("%d writes at 119 s without a wake, want 2", n)
+		t.Fatalf("%d writes 119 s after the woken beat, want 2", n)
 	}
 	clock.advance(time.Second)
-	waitFor(t, "the periodic beat at 120 s", func() bool { return len(vars.all()) == 3 })
+	waitFor(t, "the periodic beat 120 s after the woken one", func() bool { return len(vars.all()) == 3 })
 }
 
 func TestHeartbeatKeepsGoingAfterATransientError(t *testing.T) {
@@ -416,13 +417,13 @@ func TestHeartbeatKeepsGoingAfterATransientError(t *testing.T) {
 		fatalCalls++
 		return false
 	}})
-	waitFor(t, "three failed beats", func() bool { return len(vars.all()) >= 3 })
+	// Not the writes: a stop between a write and its Fatal rightly skips Fatal.
+	waitFor(t, "Fatal asked about three failures", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return fatalCalls >= 3
+	})
 	stop()
-	mu.Lock()
-	defer mu.Unlock()
-	if fatalCalls < 3 {
-		t.Fatalf("Fatal asked %d times, want it asked about every failure", fatalCalls)
-	}
 }
 
 // A rejected or unreadable login ends the heartbeat and is handed to Fatal,
