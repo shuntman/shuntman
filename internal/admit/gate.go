@@ -20,6 +20,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/shuntman/shuntman/internal/runner"
 )
 
 // GiveUp is how long a request may wait: GitHub's timeout-minutes counts the
@@ -132,6 +134,7 @@ type Gate struct {
 	parked   int
 	held     map[string]*held
 	lastUnbg string
+	trims    runner.FailureLog // of every runner's trim
 }
 
 // New returns a gate. With no robosled found it starts latched. With one, it

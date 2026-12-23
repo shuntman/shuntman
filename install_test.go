@@ -1572,6 +1572,34 @@ func TestInstallRequiresTheNewVersionOnHealthz(t *testing.T) {
 	})
 }
 
+// Interrupted while something still answers on the pool's address, or while
+// launchd unloads a pool it showed without a pid, the installer does not say
+// that no pool is running. Mutation: marking the pool stopped before either.
+func TestInstallInterruptedBeforeThePoolIsGone(t *testing.T) {
+	for _, c := range []struct{ busy, reached, want string }{
+		{"STUB_PORT_BUSY", "curl ", ""},
+		{"STUB_PRINT_SUCCESSES", "launchctl print ", drainingLine},
+	} {
+		e := newEnv(t)
+		e.placeInstalled()
+		e.vars[c.busy] = "1000000"
+		if c.want != "" {
+			e.vars["STUB_RUNNING_NO_PID"] = "1"
+		}
+		e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "100000"
+		cmd, out := e.startInstall()
+		deadline := time.Now().Add(20 * time.Second)
+		for strings.Count(strings.Join(e.calls(), "\n"), c.reached) < 3 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		_ = cmd.Process.Signal(os.Interrupt)
+		err := cmd.Wait()
+		if got := out.String(); err == nil || strings.Contains(got, strandedLine) || !strings.Contains(got, c.want) || strings.Contains(got, closingLine) != (c.want != "") {
+			t.Fatalf("%s: exit %v:\n%s", c.busy, err, got)
+		}
+	}
+}
+
 // An upgrade interrupted after the old pool was stopped must still say so.
 // Without its INT and TERM traps, bash 3.2 runs the EXIT trap after a SIGTERM
 // with $? = 0 (so no line), and ignores a SIGINT sent to the script alone.

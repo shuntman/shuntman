@@ -445,10 +445,15 @@ stop_pool() {
   pid="$(pid_in "$out")"
   if [ -z "$pid" ]; then
     case "$out" in
-      *"state = running"*) warn "launchd reports the pool running but no pid; unloading it with launchctl bootout, which gives it at most 60 s to finish its jobs" ;;
-      *) say "no pool is running" ;;
+      *"state = running"*)
+        warn "launchd reports the pool running but no pid; unloading it with launchctl bootout, which gives it at most 60 s to finish its jobs"
+        OLD_POOL=draining
+        ;;
+      *)
+        say "no pool is running"
+        OLD_POOL=stopped
+        ;;
     esac
-    OLD_POOL=stopped
     return 0
   fi
   OLD_POOL=draining
@@ -503,9 +508,12 @@ port_free() {
 # wait_port_free waits until nothing answers on the health address. launchd can
 # stop listing an agent whose process is still draining; a new pool started
 # then cannot bind the address, exits with "terminal: already running" and is
-# not restarted.
+# not restarted. What answers may also be another pool, so an interrupted wait
+# claims neither.
 wait_port_free() {
+  port_free "$1" || OLD_POOL=""
   wait_until "the old pool to release $1" "something still answers on $1 @WAITED@s after launchd let go of the pool: the old pool may still be finishing its jobs. No installed file was changed, but nothing restarts the pool once it exits. Check 'lsof -iTCP@$1 -sTCP:LISTEN' and $LOG_DIR/shuntman.log, then run this script again" port_free "$1"
+  OLD_POOL=stopped
 }
 
 # bootstrap_agent loads the agent. A short retry covers launchd still tearing
