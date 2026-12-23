@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shuntman/shuntman/internal/fakeactions"
+	"github.com/shuntman/shuntman/internal/github"
 )
 
 func TestHeld(t *testing.T) {
@@ -141,5 +142,35 @@ func TestSpillDockerClassNeverHeld(t *testing.T) {
 	h.eventually("several polls", func() bool { return h.actions.Polls(alphaDockerSet) >= 5 })
 	if c := h.actions.Capacity(alphaDockerSet); c != "1" {
 		t.Fatalf("the docker class advertises %s, want 1", c)
+	}
+}
+
+// A probe's jobs carry its own label, which no other Mac serves: an earlier
+// Mac's room does not hold it back. Mutation: starting the reader in probe
+// mode advertises 0.
+func TestSpillNeverHoldsAProbe(t *testing.T) {
+	h := spillHarness(t, 1000, `["ALPHA"]`)
+	h.cfg.Probe, h.cfg.OnlyRepo = true, alphaRepo
+	h.gh.variables = h.alphaHasRoom
+	h.start()
+	const set = "probe-" + alphaSet
+	h.eventually("several polls", func() bool { return h.actions.Polls(set) >= 5 })
+	if n := h.gh.reads(alphaRepo); n != 0 || h.actions.Capacity(set) != "2" {
+		t.Fatalf("%d reads, capacity %s; want none and 2", n, h.actions.Capacity(set))
+	}
+}
+
+// A job this Mac leaves to an earlier one is not stuck at GitHub. Mutation:
+// counting a held project's free slots reports it.
+func TestSpillHeldProjectReportsNoStuckJob(t *testing.T) {
+	h := spillHarness(t, 1000, `["ALPHA"]`)
+	h.gh.variables = h.alphaHasRoom
+	h.gh.setQueued(alphaRepo, github.QueuedJob{RunURL: stuckRun, ID: 1, Name: "frontend",
+		Labels: []string{"alpha-local"}, Created: h.clock.Now().Add(-time.Hour)})
+	h.start()
+	h.eventually("alpha healthy, holding", func() bool { return h.healthy(alphaRepo) && h.actions.Capacity(alphaSet) == "0" })
+	time.Sleep(3 * (queuedAfter + queuedPoll) / 1000)
+	if p, _ := h.health(alphaRepo); len(p.Stuck) != 0 || h.gh.calls() != 0 {
+		t.Fatalf("Stuck = %+v after %d checks while an earlier Mac has room; want none", p.Stuck, h.gh.calls())
 	}
 }

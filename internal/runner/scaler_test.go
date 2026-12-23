@@ -1,9 +1,11 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -694,18 +696,19 @@ func TestParkedGiveUpStopsTheRunner(t *testing.T) {
 	}
 }
 
-// A stop whose removal fails retries until it succeeds, then frees the slot
-// and closes the hold; a draining scaler stops retrying and releases anyway.
-// Mutation: a single try leaves the slot and no Unbind, or one remove.
+// A stop whose removal fails retries until it succeeds, while the scaler
+// drains too, then frees the slot and closes the hold. The failure is logged
+// once. Mutation: a single try leaves the slot and no Unbind, or one remove.
 func TestFailedStopRetriesTheRemoval(t *testing.T) {
-	for _, c := range []struct {
-		fails, removes int
-		drain          bool
-	}{{3, 4, false}, {1000, 1, true}} {
+	for _, drain := range []bool{false, true} {
 		a, w := newFakeAdmit(), &fakeWaker{}
-		h := parkHarness(t, a, w)
+		var logs bytes.Buffer // read only after Wait
+		h := newHarnessWith(NewSlots(2), func(c *ScalerConfig) {
+			c.Admit, c.Wake, c.Clock = a, w, &steppingClock{}
+			c.Log = slog.New(slog.NewTextHandler(&logs, nil))
+		})
 		var mu sync.Mutex
-		fails := c.fails
+		fails := 3
 		h.docker.removeErr = func(string) error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -717,14 +720,44 @@ func TestFailedStopRetriesTheRemoval(t *testing.T) {
 		}
 		desired(t, h.scaler, 1)
 		name := a.nextBind(t)
-		if c.drain {
+		if drain {
 			h.scaler.Drain()
 		}
 		a.answers <- false
 		eventually(t, "the runner is released", func() bool { return h.scaler.slots.InUse() == 0 })
-		if got := h.docker.removed(); len(got) != c.removes || !slices.Equal(a.unbound(), []string{name}) {
-			t.Fatalf("fails %d: removes %v, unbound %v; want %d removes of %s and its Unbind", c.fails, got, a.unbound(), c.removes, name)
+		h.scaler.Wait()
+		if got := h.docker.removed(); len(got) != 4 || !slices.Equal(a.unbound(), []string{name}) {
+			t.Fatalf("drain %v: removes %v, unbound %v; want 4 removes of %s and its Unbind", drain, got, a.unbound(), name)
 		}
+		if n := strings.Count(logs.String(), "daemon unavailable"); n != 1 {
+			t.Fatalf("drain %v: the failed removal was logged %d times, want once", drain, n)
+		}
+	}
+}
+
+// A stop still failing when the scaler aborts leaves its runner held, so the
+// drain that aborted it removes the runner or records that it may still run.
+// Mutation: releasing it whatever the removal did leaves Held empty.
+func TestAbortedStopKeepsTheRunnerHeld(t *testing.T) {
+	a, w := newFakeAdmit(), &fakeWaker{}
+	h := newHarnessWith(NewSlots(2), func(c *ScalerConfig) { c.Admit, c.Wake = a, w })
+	failed := make(chan struct{}, 1)
+	h.docker.removeErr = func(string) error {
+		select {
+		case failed <- struct{}{}:
+		default:
+		}
+		return errors.New("daemon unavailable")
+	}
+	desired(t, h.scaler, 1)
+	name := a.nextBind(t)
+	a.answers <- false
+	<-failed
+	h.scaler.Drain()
+	h.scaler.Abort()
+	h.scaler.Wait()
+	if held := h.scaler.Held(); len(held) != 1 || held[0].Name != name {
+		t.Fatalf("held %v after the abort, want %s", held, name)
 	}
 }
 

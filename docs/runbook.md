@@ -467,8 +467,8 @@ restart; a robosled installed at another path needs one (see **Where the pool lo
   Each call has a 10-second timeout and its output is discarded. A failed call is retried every 5
   seconds; after 2 minutes of failures the pool logs it and stops the runner (removes the container or
   deletes the VM), so the job fails visibly instead of holding its room. A removal that fails is
-  retried every 5 seconds until it succeeds or the pool drains; the slot and the robosled request are
-  released either way. `shuntman hold` keeps the room until the runner exits.
+  logged once and retried every 5 seconds until it succeeds, and the runner keeps its slot until then; a
+  drain tries once more at its bound. `shuntman hold` keeps the room until the runner exits.
 - **What ends a park.** The admission; `robosled start <id>` (a forced start) or `robosled cancel <id>`,
   which wakes the runner without the budget; the run cancelled on GitHub, which ends the runner after
   the job's `cancel-timeout-minutes` (default 5) and withdraws its request; or 6 hours parked, after
@@ -483,6 +483,7 @@ restart; a robosled installed at another path needs one (see **Where the pool lo
   robosled; `shuntman status` shows `robosled: off, jobs run without the memory budget:` with the cause in
   words and the reason in parentheses, and `/healthz` shows `"state":"unbudgeted"` with the reason.
   `shuntman.log` has one error line for each class that turns it off, `robosled is off`, with the reason.
+  What robosled itself printed is in the warning before it, `robosled refused a request`.
   With no robosled found at start, only the docker class has a gate, and it logs a warning instead:
   `robosled is not installed; runners start without the memory budget`. It turns on again by itself
   once the robosled binary at the path the pool found changes; a Mac where none was found needs the
@@ -490,7 +491,7 @@ restart; a robosled installed at another path needs one (see **Where the pool lo
 - **The free slots.** Every 15 seconds the pool reads `robosled status --json`; the heartbeat's free
   slots are then no more than robosled's `admits_mib` holds container jobs. A failed read, a status
   without `admits_mib` included, keeps the last value for 60 seconds, then
-  falls back to the free slots alone.
+  falls back to the free slots alone; `shuntman.log` has one warning when the reads start failing.
 - **A stopped or restarted pool.** A drain wakes every parked runner, to run without the budget. A
   started pool cancels, by id, the waiting requests a previous pool left under its labels, and wakes
   each surviving container launched parked, once; those run without the budget, as every survivor

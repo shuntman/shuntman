@@ -1000,6 +1000,27 @@ func TestADrainsFailedDeleteKeepsTheSlot(t *testing.T) {
 	}
 }
 
+// A parked VM that can be neither woken nor deleted while the pool stops may
+// still run: the drain records it. Mutation: a stop that releases its runner
+// unremoved leaves the drain nothing to find.
+func TestADrainRecordsAParkedVMItCannotDelete(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	h.withDocker("alpha")
+	h.withRobosled(roomy)
+	h.start()
+	h.eventually("alpha's docker class healthy", func() bool { return h.dockerHealthy(alphaRepo) })
+	h.actions.Assign(alphaDockerSet, 1)
+	h.robosled.next(t)
+	h.eventually("the VM runs, parked", func() bool { return len(h.lima.running()) == 1 })
+	job := testJobName(h.lima.running()[0])
+	h.lima.set(func(f *fakeLima) {
+		f.fail = "shell " + job + " -- sudo -u runner -H /opt/shuntman/park.sh"
+		f.failAlso = "delete --force " + testJobPrefix
+	})
+	h.cancel()
+	h.eventually("the leak recorded", func() bool { return h.sup.vmLeakErr() != nil })
+}
+
 // A runner's own error (text the job wrote) never becomes the class's reason.
 func TestARunnersErrorIsNotTheReason(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
@@ -1300,6 +1321,12 @@ func TestAdmitsReadFailureDoesNotLatch(t *testing.T) {
 	h.eventually("standalone", func() bool { return h.sup.Snapshot().Free == 2 })
 	if p, _ := h.health(alphaRepo); p.Robosled.State == "unbudgeted" {
 		t.Fatalf("latched: %+v", *p.Robosled)
+	}
+	// Dozens of reads failed: one line says why the cap is off, one that it is back.
+	set(roomy)
+	h.eventually("the recovery logged", func() bool { return h.logged("reading robosled's status again") })
+	if l := h.linesWith("reading robosled's status failed"); len(l) != 1 || !strings.Contains(l[0], "mem.admits_mib") {
+		t.Fatalf("failure lines %q, want one with its cause", l)
 	}
 }
 

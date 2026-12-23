@@ -52,8 +52,8 @@ type Grant struct {
 
 // Proc is one running request.
 type Proc interface {
-	// Admitted yields one value on admission; it is closed empty when the
-	// child ended first.
+	// Admitted yields one value on admission; it is closed empty when no
+	// grant can come: the child ended first, or its stdout did.
 	Admitted() <-chan Grant
 	// Done yields the child's exit status (-1 when killed by a signal).
 	Done() <-chan int
@@ -205,22 +205,29 @@ func (g *Gate) Bind(ctx context.Context, runner string, queued time.Time) bool {
 		g.parked--
 		g.mu.Unlock()
 	}()
-	select {
-	case grant, ok := <-p.Admitted():
-		if !ok {
-			return g.endedFirst(runner, <-p.Done())
+	giveUp := g.after(GiveUp)
+	admitted := p.Admitted()
+	var ended <-chan int // set once no grant can come
+	for {
+		select {
+		case grant, ok := <-admitted:
+			if ok {
+				return g.admitted(ctx, runner, p, grant)
+			}
+			admitted, ended = nil, p.Done()
+		case status := <-ended:
+			return g.endedFirst(runner, status)
+		case <-ctx.Done():
+			g.abandon(p)
+			return false
+		case <-wake: // Stop, or a latch
+			g.abandon(p)
+			return ctx.Err() == nil
+		case <-giveUp:
+			g.log.Warn("robosled did not admit the runner within 6 hours; withdrawing its request", slog.String("runner", runner))
+			g.abandon(p)
+			return false
 		}
-		return g.admitted(ctx, runner, p, grant)
-	case <-ctx.Done():
-		g.abandon(p)
-		return false
-	case <-wake: // Stop, or a latch
-		g.abandon(p)
-		return ctx.Err() == nil
-	case <-g.after(GiveUp):
-		g.log.Warn("robosled did not admit the runner within 6 hours; withdrawing its request", slog.String("runner", runner))
-		g.abandon(p)
-		return false
 	}
 }
 
@@ -385,8 +392,9 @@ func (g *Gate) Close() {
 	}
 }
 
-// Health is the gate's state now.
+// Health is the gate's state now; a changed binary clears the latch first.
 func (g *Gate) Health() Health {
+	g.Budgeted()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	h := Health{Parked: g.parked, Held: len(g.held), LastUnbudgeted: g.lastUnbg}
