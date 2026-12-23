@@ -204,6 +204,7 @@ exit "${STUB_PLUTIL_EXIT:-0}"
 	// names only the commands the installer says it runs.
 	"sudo": `#!/bin/sh
 echo "sudo $*" >> "$STUB_LOG"
+[ "${STUB_SUDO_EXIT:-0}" = 0 ] || exit "$STUB_SUDO_EXIT"
 case "$1" in systemctl | install | tee | rm | journalctl) ;; *) echo "sudo: $1 is not allowed" >&2; exit 1 ;; esac
 SUDO_USER=dev
 export SUDO_USER
@@ -224,7 +225,9 @@ is-active)
 	if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$STUB_LOG.active"; echo deactivating; exit 0; fi
 	echo 0 > "$STUB_LOG.active"
 	echo inactive; exit 3 ;;
-enable) touch "$STUB_LOG.loaded" ;;
+enable)
+	[ "${STUB_ENABLE_EXIT:-0}" = 0 ] || exit "$STUB_ENABLE_EXIT"
+	touch "$STUB_LOG.loaded" ;;
 restart) touch "$STUB_LOG.kicked" ;;
 show) if [ -e "$STUB_LOG.kicked" ]; then echo inv2; elif [ -e "$STUB_LOG.loaded" ]; then echo inv1; else echo inv0; fi ;;
 esac
@@ -837,7 +840,7 @@ func TestUninstallDryRunChangesNothing(t *testing.T) {
 	if !exists(e.binPath()) || !exists(e.plistPath()) {
 		t.Error("a dry run removed files")
 	}
-	for _, want := range []string{"would: stop the pool, if it runs: kill -TERM", "would: unload the agent", "would: wait until launchd no longer lists it", "would: delete this Mac's heartbeat variables", "would: remove"} {
+	for _, want := range []string{"would: stop the pool, if it runs: kill -TERM", "would: unload the agent", "would: wait until launchd no longer lists it", "would: delete this Mac's heartbeat variables (\"" + e.binPath() + "\" forget)", "would: remove"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -1216,6 +1219,7 @@ func TestInstallLintsThePlistBeforePlacingIt(t *testing.T) {
 }
 
 const strandedLine = "the old pool is stopped and the new one is not running; rerun install.sh (CI falls back to hosted runners meanwhile)"
+const drainingLine = "the old pool goes on draining, nothing restarts it, and the new one is not installed; rerun install.sh (CI falls back to hosted runners meanwhile)"
 
 // After the unload, a failing rename or load says so, and the old pool is gone.
 func TestInstallSaysWhenThePoolIsDown(t *testing.T) {
@@ -1225,7 +1229,7 @@ func TestInstallSaysWhenThePoolIsDown(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
-			e.placeInstalled()
+			e.startPool(1) // its plist is gone: only launchd knows the pool
 			for k, v := range vars {
 				e.vars[k] = v
 			}
@@ -1254,16 +1258,34 @@ func TestInstallStoppedLineOnlyWhenTrue(t *testing.T) {
 	if err != nil || strings.Contains(out, "is stopped") {
 		t.Fatalf("a good install: %v\n%s", err, out)
 	}
-	// a first install stopped no pool
+	// a first install stopped no pool, nor does its retry over the files the
+	// first attempt left
 	e = newEnv(t)
 	e.vars["STUB_BOOTSTRAP_EXIT"] = "1"
-	if out, err := e.install(); err == nil || strings.Contains(out, "is stopped") {
-		t.Fatalf("a failed first install: %v\n%s", err, out)
+	l := linuxEnv(t, false)
+	l.vars["STUB_ENABLE_EXIT"] = "1"
+	for _, try := range []string{"first install", "retry"} {
+		for _, e := range []*env{e, l} {
+			if out, err := e.install(); err == nil || strings.Contains(out, "the old pool") {
+				t.Fatalf("a failed %s: %v\n%s", try, err, out)
+			}
+		}
 	}
+	// an upgrade that fails after the drain: the pool is stopped, not draining
 	e = linuxEnv(t, false)
+	e.placeLinux()
+	e.vars["STUB_ACTIVE_POLLS"] = "2"
 	e.vars["STUB_MV_FAIL"] = "1"
-	if out, err := e.install(); err == nil || strings.Contains(out, "draining the old pool") {
-		t.Fatalf("a failed first install on Linux: %v\n%s", err, out)
+	if out, err := e.install(); err == nil || !strings.Contains(out, strandedLine) || strings.Contains(out, "draining") {
+		t.Fatalf("a failed Linux upgrade: %v\n%s", err, out)
+	}
+	// sudo refused before the stop: the pool was not asked to stop
+	e = linuxEnv(t, false)
+	e.placeLinux()
+	e.vars["STUB_ACTIVE_POLLS"] = "1000000"
+	e.vars["STUB_SUDO_EXIT"] = "1"
+	if out, err := e.install(); err == nil || strings.Contains(out, "the old pool") {
+		t.Fatalf("a refused sudo: %v\n%s", err, out)
 	}
 	// failure before the unload: attestation
 	e = newEnv(t)
@@ -1555,11 +1577,11 @@ func TestInstallInterruptedAfterTheStopSaysSo(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
 			e.placeInstalled()
-			e.vars["STUB_PRINT_SUCCESSES"] = "1000000"
+			e.startPool(-1)
 			e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "100000"
 			cmd, out := e.startInstall()
 			deadline := time.Now().Add(20 * time.Second)
-			for index(e.calls(), "launchctl print ") < 0 {
+			for index(e.calls(), "pool-process TERM") < 0 {
 				if time.Now().After(deadline) {
 					_ = cmd.Process.Kill()
 					t.Fatalf("the installer never reached the wait:\n%s", out.String())
@@ -1580,8 +1602,8 @@ func TestInstallInterruptedAfterTheStopSaysSo(t *testing.T) {
 				_ = cmd.Process.Kill()
 				t.Fatal("the installer did not stop on the signal")
 			}
-			if !strings.Contains(out.String(), strandedLine) {
-				t.Errorf("output lacks the line about the stopped pool:\n%s", out.String())
+			if !strings.Contains(out.String(), drainingLine) {
+				t.Errorf("output lacks the line about the draining pool:\n%s", out.String())
 			}
 			if exists(e.binPath()+".new") || exists(e.plistPath()+".new") {
 				t.Error("a staged file was left behind")
@@ -2349,7 +2371,7 @@ func TestLinuxInstallInterruptedSaysSystemdDrains(t *testing.T) {
 	e.vars["SHUNTMAN_INSTALL_WAIT_LIMIT"] = "100000"
 	cmd, out := e.startInstall()
 	deadline := time.Now().Add(20 * time.Second)
-	for index(e.calls(), "systemctl is-active") < 0 {
+	for strings.Count(strings.Join(e.calls(), "\n"), "systemctl is-active") < 2 { // one before the stop, then the wait
 		if time.Now().After(deadline) {
 			_ = cmd.Process.Kill()
 			t.Fatalf("the installer never reached the wait:\n%s", out.String())
@@ -2359,7 +2381,7 @@ func TestLinuxInstallInterruptedSaysSystemdDrains(t *testing.T) {
 	if err := cmd.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Wait(); err == nil || !strings.Contains(out.String(), "systemd goes on draining the old pool") {
+	if err := cmd.Wait(); err == nil || !strings.Contains(out.String(), drainingLine) {
 		t.Errorf("exit %v, output:\n%s", err, out.String())
 	}
 }

@@ -45,10 +45,10 @@ VERSION=""
 # report the same once it is loaded.
 NEW_VERSION=""
 TMP=""
-# STOPPED is 1 from the moment the installer asks the old pool to stop until
-# the new one is loaded; a failure in between leaves no pool running. A first
-# install has no old pool and leaves it 0.
-STOPPED=0
+# OLD_POOL is what the installer did to a running pool: "draining" once it
+# asked it to stop, "stopped" once it exited, empty before, without one, and
+# after the new one is loaded. A failure in between leaves no pool serving.
+OLD_POOL=""
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'install.sh: %s\n' "$*" >&2; }
@@ -114,11 +114,11 @@ cleanup() {
     rm -rf "$TMP"
   fi
   rm -f "$BIN.new" "$PLIST.new"
-  if [ "$rc" -ne 0 ] && [ "$STOPPED" = 1 ] && [ "$OS" = Linux ]; then
-    warn "shuntman: systemd goes on draining the old pool, nothing restarts it, and the new one is not installed; rerun install.sh (CI falls back to hosted runners meanwhile)"
-  elif [ "$rc" -ne 0 ] && [ "$STOPPED" = 1 ]; then
-    warn "shuntman: the old pool is stopped and the new one is not running; rerun install.sh (CI falls back to hosted runners meanwhile)"
-  fi
+  [ "$rc" -ne 0 ] && [ "$UNINSTALL" = 0 ] || return 0
+  case "$OLD_POOL" in
+    draining) warn "shuntman: the old pool goes on draining, nothing restarts it, and the new one is not installed; rerun install.sh (CI falls back to hosted runners meanwhile)" ;;
+    stopped) warn "shuntman: the old pool is stopped and the new one is not running; rerun install.sh (CI falls back to hosted runners meanwhile)" ;;
+  esac
 }
 trap cleanup EXIT
 # Without these, bash 3.2 runs the EXIT trap after a SIGTERM with $? = 0, so
@@ -403,7 +403,7 @@ wait_until() {
   until "$@"; do
     waited=$((SECONDS - began))
     if [ "$waited" -ge "$WAIT_LIMIT" ]; then
-      STOPPED=0
+      OLD_POOL=""
       die "${give_up//@WAITED@/$waited}"
     fi
     if [ "$waited" -ge "$next" ]; then
@@ -445,22 +445,30 @@ stop_pool() {
   pid="$(pid_in "$out")"
   if [ -z "$pid" ]; then
     case "$out" in
-      *"state = running"*) warn "launchd reports the pool running but no pid; unloading it with launchctl bootout, which gives it at most 60 s to finish its jobs" ;;
+      *"state = running"*)
+        warn "launchd reports the pool running but no pid; unloading it with launchctl bootout, which gives it at most 60 s to finish its jobs"
+        OLD_POOL=stopped
+        ;;
       *) say "no pool is running" ;;
     esac
     return 0
   fi
+  OLD_POOL=draining
   if already_stopping "$pid"; then
     say "the pool (pid $pid) is already draining; waiting for it to exit without signalling it again (a second SIGTERM would kill it)"
   else
     say "sending the pool (pid $pid) SIGTERM; it finishes its running jobs, then exits"
     if ! kill -TERM "$pid" 2> /dev/null; then
-      kill -0 "$pid" 2> /dev/null || return 0 # it exited meanwhile
-      STOPPED=0 # it was not signalled, so it still runs
+      if ! kill -0 "$pid" 2> /dev/null; then # it exited meanwhile
+        OLD_POOL=stopped
+        return 0
+      fi
+      OLD_POOL="" # it was not signalled, so it still runs
       die "cannot signal the pool (pid $pid); nothing was changed"
     fi
   fi
   wait_until "the pool to finish its jobs and exit" "the pool (pid $pid) is still finishing its jobs @WAITED@s after it was asked to stop. Nothing was replaced or removed. It exits once its drain ends, and launchd does not restart it then (workflows fall back to hosted runners). Do not signal it again or unload it with launchctl bootout: either kills it before its jobs finish. Run this script again after it has exited ('drained' in $LOG_DIR/shuntman.log)" pool_gone "$pid"
+  OLD_POOL=stopped
   say "the pool has exited"
 }
 
@@ -636,9 +644,6 @@ install_pool() {
     return
   fi
   act "render the launchd agent as $PLIST.new (logs in $LOG_DIR) and check it with plutil" stage_plist
-  if [ "$DRY" != 1 ] && [ -f "$PLIST" ]; then
-    STOPPED=1
-  fi
   act "stop a running pool, if any: kill -TERM <the pid launchctl print reports>, then wait until it has exited (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" stop_pool
   act "unload the agent: launchctl bootout $DOMAIN/$LABEL" bootout_agent
   act "wait until launchd no longer lists it (gives up after $WAIT_LIMIT s)" wait_gone
@@ -647,7 +652,7 @@ install_pool() {
   local mark
   mark="$(log_size)"
   act "load the agent: launchctl bootstrap $DOMAIN $PLIST" bootstrap_agent
-  STOPPED=0
+  OLD_POOL=""
   if [ "$DRY" = 1 ]; then
     say "would: wait for http://$addr/healthz to report $NEW_VERSION"
   else
@@ -702,8 +707,12 @@ unit_stop() {
     say "no pool is installed"
     return 0
   fi
+  local ran=draining
+  ! unit_inactive || ran=""
   sudo systemctl stop --no-block "$SERVICE"
+  OLD_POOL="$ran"
   wait_until "the pool to finish its jobs and exit" "the pool is still finishing its jobs @WAITED@s after it was asked to stop. Nothing was replaced or removed. systemd keeps draining it and does not restart it after (workflows fall back to hosted runners). Run this script again once 'systemctl is-active $SERVICE' no longer says deactivating" unit_inactive
+  [ -z "$OLD_POOL" ] || OLD_POOL=stopped
   say "the pool has stopped"
 }
 
@@ -761,14 +770,11 @@ install_unit() {
   local addr="$1" mark
   check_unit_values
   say "the steps below run sudo for systemctl, install, tee and, if the journal needs it, journalctl"
-  if [ "$DRY" != 1 ] && [ -f "$UNIT" ]; then
-    STOPPED=1
-  fi
   act "stop a running pool, if any: sudo systemctl stop --no-block $SERVICE, then wait until systemctl is-active $SERVICE no longer says deactivating (it finishes its jobs first, up to $STOP_MINUTES minutes; gives up after $WAIT_LIMIT s and changes nothing)" unit_stop
   act "renew sudo's credentials, which a long drain can outlast: sudo systemctl daemon-reload" sudo systemctl daemon-reload
   act "replace $BIN with the staged binary and write the unit (User=$ME), rendered in memory: sudo install -m 0644 /dev/null $UNIT, then sudo tee $UNIT" commit_unit
   act "load and start the unit: sudo systemctl daemon-reload, then sudo systemctl enable --now $SERVICE" start_unit
-  STOPPED=0
+  OLD_POOL=""
   if [ "$DRY" = 1 ]; then
     say "would: wait for http://$addr/healthz to report $NEW_VERSION, reading the lines of the pool's run (systemctl show -p InvocationID --value $SERVICE) with journalctl -q -o cat _SYSTEMD_INVOCATION_ID=<id>, or sudo journalctl -q -o cat _SYSTEMD_INVOCATION_ID=<id> if that read is refused, and restart a pool that stops at once: sudo systemctl restart $SERVICE"
   else
