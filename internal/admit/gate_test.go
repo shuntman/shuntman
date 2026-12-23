@@ -789,21 +789,32 @@ func TestAdmittedReservationIsLowered(t *testing.T) {
 	}
 }
 
-// A trim that fails is logged once and changes nothing for the runner, which
-// keeps its hold. Mutation: closing the hold on a failed trim.
+// Trims that keep failing are logged once, not once per job, until one
+// succeeds, and change nothing for the runners, which keep their holds. Mutation: closing the hold
+// on a failed trim, or a warning for each.
 func TestFailedTrimKeepsTheHold(t *testing.T) {
-	r, trims, logs := trimRig(t, "echo 'trim: no such command' >&2; exit 64")
-	got := r.bind(context.Background(), "r1")
-	p := r.robosled.next(t)
-	p.admit(Grant{Hold: "h-1"})
-	if !answer(t, got) {
-		t.Fatal("Bind = false")
+	r, trims, logs := trimRig(t, "[ -e \"$0.ok\" ] || { echo 'trim: no such command' >&2; exit 64; }")
+	for i, warnings := range []int{1, 1, 1, 2} { // the third trim succeeds
+		runner := fmt.Sprintf("r%d", i+1)
+		_ = os.Remove(r.path + ".ok")
+		if i == 2 {
+			if err := os.WriteFile(r.path+".ok", nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := r.bind(context.Background(), runner)
+		p := r.robosled.next(t)
+		p.admit(Grant{Hold: "h-" + runner})
+		if !answer(t, got) {
+			t.Fatal("Bind = false")
+		}
+		eventually(t, "the trim", func() bool { return strings.Contains(trims(), "h-"+runner) })
+		time.Sleep(100 * time.Millisecond) // its failure would be logged by now
+		if _, closed := p.counts(); closed != 0 || strings.Count(logs(), "trim: no such command") != warnings {
+			t.Fatalf("%s: closed %d, logs %q; want the hold kept and %d warnings in all", runner, closed, logs(), warnings)
+		}
 	}
-	eventually(t, "the failure logged", func() bool { return strings.Contains(logs(), "trim: no such command") })
-	if _, closed := p.counts(); closed != 0 || strings.Count(trims(), "\n") != 1 || strings.Count(logs(), "lowering") != 1 {
-		t.Fatalf("closed %d, trims %q, logs %q; want the hold kept and one failure", closed, trims(), logs())
-	}
-	if h := r.gate.Health(); h.State != "held" || h.Held != 1 || h.Unbudgeted != 0 {
+	if h := r.gate.Health(); h.State != "held" || h.Held != 4 || h.Unbudgeted != 0 {
 		t.Fatalf("health %+v, want held within the budget", h)
 	}
 }

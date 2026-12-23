@@ -304,17 +304,22 @@ func TestRemoveNotFoundIsNotAnError(t *testing.T) {
 
 func TestFailedRemoveKeepsTheRunnerForTheNextCall(t *testing.T) {
 	slots := NewSlots(1)
-	h := newHarness(slots)
+	var logs bytes.Buffer
+	h := newHarnessWith(slots, func(c *ScalerConfig) { c.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
 	desired(t, h.scaler, 1)
 	h.docker.removeErr = func(string) error { return errors.New("daemon unavailable") }
 	desired(t, h.scaler, 0)
+	desired(t, h.scaler, 0)
+	if n := strings.Count(logs.String(), "daemon unavailable"); n != 1 {
+		t.Fatalf("%d warnings for two calls, want one", n)
+	}
 	if slots.InUse() != 1 || h.scaler.Idle() != 1 {
 		t.Fatalf("in use %d idle %d after a failed remove, want 1 1", slots.InUse(), h.scaler.Idle())
 	}
 	h.docker.removeErr = nil
 	desired(t, h.scaler, 0)
-	if slots.InUse() != 0 || len(h.docker.removed()) != 2 {
-		t.Fatalf("in use %d after %d removes, want 0 after 2", slots.InUse(), len(h.docker.removed()))
+	if slots.InUse() != 0 || len(h.docker.removed()) != 3 {
+		t.Fatalf("in use %d after %d removes, want 0 after 3", slots.InUse(), len(h.docker.removed()))
 	}
 }
 

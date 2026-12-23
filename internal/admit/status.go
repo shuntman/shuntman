@@ -62,7 +62,17 @@ func (g *Gate) trim(ctx context.Context, runner, hold string) {
 	ctx, cancel := context.WithTimeout(ctx, trimTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, g.cfg.Robosled, "trim", hold, "--to", g.cfg.TrimTo).CombinedOutput()
-	if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return // the runner ended
+	}
+	g.mu.Lock()
+	failed := err != nil && g.trims.Failed(g.clock())
+	recovered := err == nil && g.trims.Recovered()
+	g.mu.Unlock()
+	if recovered {
+		g.log.Info("lowering a runner's reservation works again")
+	}
+	if failed {
 		g.log.Warn("lowering the runner's reservation failed; it keeps its full size until the runner ends",
 			slog.String("runner", runner), slog.String("error", err.Error()), slog.String("output", strings.TrimSpace(string(out))))
 	}
