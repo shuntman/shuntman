@@ -15,6 +15,12 @@ import (
 
 const jitSecret = "JITSECRET-0123456789abcdef"
 
+// stubEnv records the arguments of env, which any user of a Linux host can read.
+const stubEnv = `#!/bin/sh
+printf '%s\n' "$@" >> "$OUT/env.argv"
+exec /usr/bin/env "$@"
+`
+
 // stubRun is the fake run.sh. It records its argument vector and environment,
 // then follows the two paths of the real run.sh (v2.338.0), keyed on
 // RUNNER_MANUALLY_TRAP_SIG:
@@ -84,6 +90,7 @@ func newRig(t *testing.T) *rig {
 	r.write(filepath.Join(r.mount, "run.sh"), stubRun, 0o755)
 	r.write(filepath.Join(r.mount, "park.sh"), string(Park), 0o755)
 	r.write(filepath.Join(r.mount, "bin", "Runner.Listener"), stubListener, 0o755)
+	r.write(filepath.Join(r.bin, "env"), stubEnv, 0o755)
 	r.ldconfig(false)
 	// The kernel's view of the process, as in /proc/self/status: real,
 	// effective, saved and filesystem uids and gids.
@@ -183,7 +190,22 @@ func waitFor(t *testing.T, path string) {
 	t.Fatalf("%s never appeared", path)
 }
 
-func TestEntrypointForwardsTermAndNeverExports(t *testing.T) {
+// onlyInTheVariable checks that the configuration reached run.sh in the
+// variable the runner reads and drops, and nowhere else. Mutations: passing it
+// as --jitconfig; setting the variable as an argument of env; exporting it
+// under another name too.
+func (r *rig) onlyInTheVariable() {
+	r.t.Helper()
+	env := r.read("env")
+	if !strings.Contains("\n"+env, "\nACTIONS_RUNNER_INPUT_JITCONFIG="+jitSecret+"\n") || strings.Count(env, jitSecret) != 1 {
+		r.t.Errorf("want the configuration in ACTIONS_RUNNER_INPUT_JITCONFIG alone, got the environment:\n%s", env)
+	}
+	if argv := r.read("argv") + r.read("env.argv"); strings.Contains(argv, jitSecret) {
+		r.t.Errorf("the configuration is in an argument: %q", argv)
+	}
+}
+
+func TestEntrypointForwardsTermAndHidesTheConfiguration(t *testing.T) {
 	r := newRig(t)
 	cmd := r.cmd(jitSecret + "\n")
 	var stderr bytes.Buffer
@@ -213,17 +235,7 @@ func TestEntrypointForwardsTermAndNeverExports(t *testing.T) {
 	if !strings.Contains(r.read("env"), "RUNNER_MANUALLY_TRAP_SIG=1") {
 		t.Error("run.sh was not started with RUNNER_MANUALLY_TRAP_SIG=1")
 	}
-	env := r.read("env")
-	if env == "" {
-		t.Fatal("the stub recorded no environment")
-	}
-	if strings.Contains(env, jitSecret) {
-		t.Errorf("the JIT configuration is in the stub's environment")
-	}
-	argv := strings.Split(strings.TrimSpace(r.read("argv")), "\n")
-	if len(argv) != 2 || argv[0] != "--jitconfig" || argv[1] != jitSecret {
-		t.Errorf("stub argv = %q, want --jitconfig and the configuration", argv)
-	}
+	r.onlyInTheVariable()
 	if r.read("root_not_writable") != "" {
 		t.Error("the runner root is not writable")
 	}
@@ -287,9 +299,7 @@ func TestEntrypointReadsTheLastLineWithoutNewline(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.read("argv"); !strings.Contains(got, jitSecret) {
-		t.Fatalf("argv = %q", got)
-	}
+	r.onlyInTheVariable()
 }
 
 func TestEntrypointNeedsAConfiguration(t *testing.T) {
@@ -317,9 +327,7 @@ func TestEntrypointNeverStartsWithAnInheritedJitVariable(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if env := r.read("env"); strings.Contains(env, jitSecret) || strings.Contains(env, "shuntman_jit") {
-		t.Errorf("the stub's environment carries the JIT variable:\n%s", env)
-	}
+	r.onlyInTheVariable()
 }
 
 func TestEntrypointRootIsACopyNotASymlink(t *testing.T) {
