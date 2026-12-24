@@ -93,6 +93,24 @@ jobs:
           echo "runner $runner: uid $uid, memory.max $mem, pids.max $pids, privileged $priv" | tee -a "$GITHUB_STEP_SUMMARY"
           if ! { [[ $runner == shuntman-* ]] && [ "$uid" = 1001 ] && [ "$mem" = "$hmem" ] && [ "$hmem" -gt 0 ] &&
             [ "$pids" = 4096 ] && [ "$priv" = false ] && docker exec "$cid" test -f /.dockerenv; }; then fail "not the pool's container"; fi
+          # The runner reads its configuration from this variable and must not hand it to a step, here the
+          # worker's child. Names only, never a value. The listener has it, or the check looks at nothing.
+          # shellcheck disable=SC2016 # expanded in the container
+          docker exec "$cid" bash -c '
+            pid() { grep -lx "$1" /proc/[0-9]*/status 2> /dev/null | head -n 1 | cut -d/ -f3; }
+            has() { tr "\0" "\n" < "/proc/$1/environ" | cut -d= -f1 | grep -qix "$2"; }
+            for _ in $(seq 30); do
+              worker="$(pid "Name:[[:space:]]*Runner.Worker")"
+              step="$([ -z "$worker" ] || pid "PPid:[[:space:]]*$worker")"
+              [ -z "$step" ] || break
+              sleep 1
+            done
+            listener="$(pid "Name:[[:space:]]*Runner.Listener")"
+            name=ACTIONS_RUNNER_INPUT_JITCONFIG
+            has "$listener" $name && echo "listener: $name present" || exit 1
+            has "$step" GITHUB_ACTIONS || exit 1
+            for p in "$worker" "$step"; do if has "$p" $name; then echo "worker or step: $name present"; exit 1; fi; done
+            echo "worker and step: $name absent"' | tee -a "$GITHUB_STEP_SUMMARY" || fail "the variable is not where it must be"
           timeout 600 gh run watch "$run" -R "$REPO" --exit-status --interval 10 > /dev/null || fail "the job did not succeed"
           [ "$(job '[.conclusion, .runner_name, (.labels | join(","))] | join(" ")')" = "success $runner $LABEL" ] || fail "the job's record differs"
           # The first heartbeat can come up to two minutes after the start.

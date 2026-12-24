@@ -13,8 +13,9 @@
 # root fails because the runner resolves its root through bin/.
 #
 # The JIT configuration lives in one unexported shell variable and reaches the
-# runner as an argument only. It is never exported, so no process environment
-# carries it.
+# runner in ACTIONS_RUNNER_INPUT_JITCONFIG, set for that child only: the runner
+# drops the variable before it starts a job. It is never an argument, because
+# every user of a Linux host can read the arguments of any process.
 #
 # SHUNTMAN_MOUNT, SHUNTMAN_ROOT, SHUNTMAN_CA_PATHS and SHUNTMAN_PROC_STATUS
 # exist for the tests and are honoured only when SHUNTMAN_TEST_HOOKS=1 is also
@@ -146,7 +147,8 @@ child=
 set -m
 trap 'if [ -n "$child" ]; then kill -s TERM "$child" 2>/dev/null || true; fi' TERM INT
 
-env RUNNER_MANUALLY_TRAP_SIG=1 ${hook:+"$hook"} ${invariant:+"$invariant"} "$root_dir/run.sh" --jitconfig "$shuntman_jit" </dev/null &
+# Before env, not after it: there the configuration would be an argument of env.
+ACTIONS_RUNNER_INPUT_JITCONFIG=$shuntman_jit env RUNNER_MANUALLY_TRAP_SIG=1 ${hook:+"$hook"} ${invariant:+"$invariant"} "$root_dir/run.sh" </dev/null &
 child=$!
 
 # A trapped signal makes wait return early with a status above 128. Wait again

@@ -178,11 +178,16 @@ is usually on the host's root filesystem, so a job that fills it fills the host,
 
 ## Residual risk: the JIT configuration on the same UID
 
-The just-in-time runner configuration reaches the runner as a command-line argument, and the runner
+The just-in-time runner configuration reaches the runner in an environment variable, and the runner
 decodes it into credential files (`.runner`, `.credentials` and the key file) under its runner root,
-`/tmp/runner`, which is writable by the job's user. A job step running as that same user can read
-the argv of the runner process and those files. The configuration is single-use and the runner is
-ephemeral, which bounds the impact: it cannot be replayed once the job ends.
+`/tmp/runner`, which is writable by the job's user. The runner does not pass the variable on to a
+job's steps, but a step running as that same user can read the environment of the runner's processes
+and those files. The configuration is single-use and the runner is ephemeral, which bounds the
+impact: it cannot be replayed once the job ends.
+
+On a Linux host the runner's processes are the host's own. Other accounts cannot read their
+environment, but root, members of the `docker` group and an account with the job user's UID can. A
+host shared with untrusted users is not supported.
 
 ## Reporting
 
