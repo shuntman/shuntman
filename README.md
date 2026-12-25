@@ -114,7 +114,8 @@ git checkout "$(gh release view --json tagName --jq .tagName)" && ./install.sh
   It does not overflow while the fresh machines are busy: their jobs queue for a free slot.
 - The `route` job itself runs on a GitHub-hosted runner. When GitHub blocks the account's hosted jobs
   (the included usage used up, with a budget set to stop usage or no valid payment method), `route`
-  does not start and nothing is routed. Whether self-hosted jobs run during such a block is untested.
+  does not start and nothing is routed. A workflow can do without it
+  ([Run with no hosted job](docs/routing.md#run-with-no-hosted-job)).
 
 ## Quick Start
 
@@ -594,8 +595,16 @@ Jobs that run on your machines use none of the hosted minutes. While a machine i
 cost of a run is fixed: the only hosted job among those you moved is `route`, one short job on
 `ubuntu-slim` in the Quick Start, however many jobs the run has and however long they take. Jobs go
 to hosted runners when no machine is awake and the fallback is `hosted`. If GitHub blocks the
-account's hosted jobs, `route` cannot start, so nothing is routed. Whether self-hosted jobs run
-during such a block has not been tested.
+account's hosted jobs, `route` cannot start, so nothing is routed.
+
+### Can CI run when GitHub refuses my hosted jobs over billing?
+
+GitHub then fails each hosted job within seconds, with "The job was not started because recent account
+payments have failed or your spending limit needs to be increased". It does not bill self-hosted
+runners, and in December 2026 one person reported a self-hosted job that finished while hosted ones were
+still refused. We have not been through such a block with this pool. The `route` job is hosted, so take
+it out: [Run with no hosted job](docs/routing.md#run-with-no-hosted-job) has two ways, and what is known
+about the block.
 
 ### Can a coding agent set it up for me?
 
