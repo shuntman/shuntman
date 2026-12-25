@@ -93,9 +93,9 @@ type fakeDocker struct {
 	// removeHang makes every ContainerRemove wait for its context to end.
 	removeHang bool
 	// execs records each exec's container and command; execExit is the exit
-	// status every exec reports.
+	// status a container's execs report.
 	execs    []string
-	execExit int
+	execExit map[string]int
 }
 
 func (f *fakeDocker) ExecCreate(_ context.Context, id string, o client.ExecCreateOptions) (client.ExecCreateResult, error) {
@@ -109,10 +109,10 @@ func (f *fakeDocker) ExecStart(context.Context, string, client.ExecStartOptions)
 	return client.ExecStartResult{}, nil
 }
 
-func (f *fakeDocker) ExecInspect(context.Context, string, client.ExecInspectOptions) (client.ExecInspectResult, error) {
+func (f *fakeDocker) ExecInspect(_ context.Context, id string, _ client.ExecInspectOptions) (client.ExecInspectResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return client.ExecInspectResult{ExitCode: f.execExit}, nil
+	return client.ExecInspectResult{ExitCode: f.execExit[id]}, nil
 }
 
 func (f *fakeDocker) execed() []string {
