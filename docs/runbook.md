@@ -441,8 +441,9 @@ What you see and do:
 
 ## robosled
 
-Robosled (formerly coreslot) admits work on a Mac by its memory. When it is installed, each job's runner takes its job at
-once and then **parks** before the job's first step until robosled admits the job's memory: a
+Robosled (formerly coreslot) admits work on a machine by its memory. The two are tested together on macOS
+and on WSL2; plain Linux is untried. When robosled is installed, each job's runner takes its
+job at once and then **parks** before the job's first step until robosled admits the job's memory: a
 container's share for the container class, the VM's memory for the
 [docker class](#the-docker-class).
 
@@ -450,11 +451,11 @@ Without robosled the jobs run at once, and so they do with one that refuses the 
 **Unbudgeted** below).
 
 - **Where the pool looks.** Once, at start, in this order: `~/.local/bin/robosled`,
-  `/opt/homebrew/bin/robosled`, `/usr/local/bin/robosled`, then the launchd agent's `PATH`. The pool
-  runs the installed robosled and carries no copy of it. A Mac where none was found at start runs as
+  `/opt/homebrew/bin/robosled`, `/usr/local/bin/robosled`, then the service's own `PATH`. The pool
+  runs the installed robosled and carries no copy of it. A machine where none was found at start runs as
   before, without the budget and without parking, until the pool restarts: after installing robosled,
-  restart the pool once no job runs (`launchctl kickstart -k gui/$(id -u)/io.github.shuntman`). An
-  upgraded robosled needs no restart.
+  restart the pool once no job runs (`launchctl kickstart -k gui/$(id -u)/io.github.shuntman`; on Linux
+  and WSL2 `sudo systemctl restart shuntman`). An upgraded robosled needs no restart.
 - **The park.** The pool launches the runner at once, with a job-started hook from its read-only runner
   mount, `park.sh`, that waits for a marker file. Beside it the pool runs
   `robosled run --restart=no --label <label> --mem <size> --age <ms since GitHub queued the job> -- <pool> hold`,
@@ -495,7 +496,7 @@ Without robosled the jobs run at once, and so they do with one that refuses the 
   What robosled itself printed is in the warning before it, `robosled refused a request`.
   With no robosled found at start, only the docker class has a gate, and it logs a warning instead:
   `robosled is not installed; runners start without the memory budget`. It turns on again by itself
-  once the robosled binary at the path the pool found changes; a Mac where none was found needs the
+  once the robosled binary at the path the pool found changes; a machine where none was found needs the
   restart above.
 - **The free slots.** Every 15 seconds the pool reads `robosled status --json`; the heartbeat's free
   slots are then no more than robosled's `admits_mib` holds container jobs, less those started since
