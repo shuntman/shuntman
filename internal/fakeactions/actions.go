@@ -156,7 +156,7 @@ func (a *Actions) SessionOpen(name string) bool {
 }
 
 // SessionConflicts makes the next n session creates answer the measured 409;
-// a negative n makes every create answer it.
+// a negative n makes every create answer it. Tied scale sets are passed over.
 func (a *Actions) SessionConflicts(n int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -646,7 +646,7 @@ func (a *Actions) createSession(w http.ResponseWriter, r *http.Request, id int) 
 	}
 	a.logLocked("POST session %s", ss.Name)
 	_, open := a.sessions[id]
-	refuse := a.conflicts < 0 || a.conflicts > 0 && !a.tiedLocked(id)
+	refuse := a.conflicts != 0 && !a.tiedLocked(id)
 	if refuse || open {
 		if refuse && a.conflicts > 0 {
 			a.conflicts--
