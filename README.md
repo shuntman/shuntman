@@ -501,8 +501,8 @@ the last valid cap staying in force, and reported (`config invalid`); the runboo
 [robosled](https://github.com/robosled/robosled) is a separate, optional queue that starts
 the builds and tests of coding agents when their memory is free, on macOS, Linux and WSL2
 ([how the two work together](https://robosled.dev/robosled-and-shuntman/)). The pool runs without it, and
-finds it on any OS. The pool has run with it on macOS only. Where robosled is installed
-([runbook](docs/runbook.md#robosled)), each job's runner takes its job at once and
+finds it on any OS. The two are tested together on macOS and on WSL2; plain Linux is untried. Where
+robosled is installed ([runbook](docs/runbook.md#robosled)), each job's runner takes its job at once and
 parks before the first step until robosled admits its memory; `shuntman status` shows the parked runners
 (`robosled: parked 1, held 0`), and the heartbeat reports no more free slots than robosled has memory
 for. A container job reserves its whole memory limit for its first minute and 2 GiB after it, since
