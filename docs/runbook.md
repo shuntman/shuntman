@@ -29,8 +29,8 @@ holds your `gh` login and runs the code of your private repositories.
   how many jobs it can take now: the free slots plus its own running jobs, fewer while another machine
   should take them ([the machine order](../README.md#routing-and-fallback-to-github-hosted-runners)), or 0 while it drains. So
   while one project's jobs hold every slot, GitHub keeps another project's new jobs off this Mac
-  until a slot frees (another Mac that is up can still take them). A new count reaches GitHub with
-  the scale set's next message request, within about 50 seconds.
+  until a slot frees (another Mac that is up can still take them). A new count reaches GitHub at
+  once: it ends the scale set's open message request.
 
 ## Install
 
@@ -197,7 +197,8 @@ settings file stay, as the last line says; delete them by hand if you want the s
 
 The pool deletes its scale sets while it drains. If it was not running when you uninstalled, or its
 drain hit the bound, a scale set can be left: check each served repository's Settings > Actions >
-Runners for a leftover `<identity>-<machine>` scale set and remove it there.
+Runners for a leftover `<identity>-<machine>` or `<identity>-local-<arch>-<machine>` scale set and
+remove it there.
 
 `gh auth logout` without revoking the token does not stop a running pool: it keeps the token it
 read until it restarts. Restart it (or uninstall it), or revoke the token, to cut it off at once.
@@ -530,7 +531,7 @@ grep 'skipping repository' ~/Library/Logs/shuntman/shuntman.log | tail
   [probe mode](#probe-mode). The pool logs this at debug level, which `shuntman.log` leaves out.
 - **`skipping repository: invalid marker`**, with the reason: the JSON has another shape than
   [the README's](../README.md#the-marker), an image without `@sha256:` and its 64-hex digest, both
-  forms at once, a `dockerfile` outside its `inputs`, or the key `machines`, which `shuntman order` replaces. `shuntman status`
+  forms at once, a `dockerfile` outside its `inputs`, or a key it does not know. `shuntman status`
   shows the repository as `unhealthy: invalid marker:` with that reason.
 - **`skipping repository: identity collision`**: two repositories reduce to the same identity
   (`my-repo` and `My_Repo`); the one named `kept` is served. Rename the other.

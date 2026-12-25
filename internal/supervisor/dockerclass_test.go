@@ -580,7 +580,7 @@ func TestABuildWaitingForALaunchOffersNoFreeSlot(t *testing.T) {
 	h.eventually("only the launch's slot offered", func() bool {
 		pr.mu.Lock()
 		defer pr.mu.Unlock()
-		return pr.advertised == 1
+		return pr.sets[0].advertised == 1
 	})
 }
 

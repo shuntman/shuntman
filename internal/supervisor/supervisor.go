@@ -411,7 +411,7 @@ type Supervisor struct {
 	// runs at a time (releases, remount).
 	mounting sync.Mutex
 	dockerOK bool
-	projects map[string]*project // by project key: owner/name, plus dockerKey for the docker class and tiedKey for tied jobs
+	projects map[string]*project // by project key: owner/name, plus dockerKey for the docker class
 	// public lists, by project key, the projects drained because their
 	// repository turned public, until the repository is served again.
 	public map[string]ProjectHealth
@@ -885,7 +885,7 @@ func (s *Supervisor) discover(ctx, life context.Context) bool {
 	}
 	res.Projects = admitted
 	for _, p := range res.Projects {
-		want[p.Repo], want[p.Repo+tiedKey] = true, true
+		want[p.Repo] = true
 		want[p.Repo+dockerKey] = s.servesDocker(p)
 	}
 	s.mu.Lock()
@@ -899,26 +899,24 @@ func (s *Supervisor) discover(ctx, life context.Context) bool {
 		s.drainLocked(life, pr, s.deps.Clock.Now().Add(s.cfg.Drain))
 	}
 	for _, p := range res.Projects {
-		s.applyLocked(life, p, "")
-		s.applyLocked(life, p, tiedKey)
+		s.applyLocked(life, p, false)
 		if s.servesDocker(p) {
-			s.applyLocked(life, p, dockerKey)
+			s.applyLocked(life, p, true)
 		}
 	}
 	return true
 }
 
-// tiedKey is the suffix of the key, in s.projects, of the project of a
-// repository's jobs tied to this machine's architecture (project.untied).
-const tiedKey = " tied"
-
-// applyLocked starts p's project of class ("", dockerKey or tiedKey), or
-// refreshes it.
-func (s *Supervisor) applyLocked(life context.Context, p discovery.Project, class string) {
-	pr := s.projects[p.Repo+class]
+// applyLocked starts the project of p's class, or refreshes it.
+func (s *Supervisor) applyLocked(life context.Context, p discovery.Project, docker bool) {
+	key := p.Repo
+	if docker {
+		key += dockerKey
+	}
+	pr := s.projects[key]
 	switch {
 	case pr == nil || pr.isFailed():
-		s.startLocked(life, p, class)
+		s.startLocked(life, p, docker)
 	case pr.isDraining():
 		// It starts again on the first pass after its drain ends.
 	default:
@@ -926,8 +924,8 @@ func (s *Supervisor) applyLocked(life context.Context, p discovery.Project, clas
 	}
 }
 
-func (s *Supervisor) startLocked(life context.Context, p discovery.Project, class string) {
-	pr := newProject(s, life, p, class)
+func (s *Supervisor) startLocked(life context.Context, p discovery.Project, docker bool) {
+	pr := newProject(s, life, p, docker)
 	if old := s.projects[pr.key]; old != nil {
 		old.cancel() // a failed project; its goroutine has returned
 	}
@@ -935,9 +933,8 @@ func (s *Supervisor) startLocked(life context.Context, p discovery.Project, clas
 	s.projects[pr.key] = pr
 	pr.log.Info("serving the project")
 	s.goLocked(pr.run, true)
-	// No other machine takes a probe's jobs. The tied project uses the reads of
-	// the untied one.
-	s.goLocked(pr.spill, class == "" && !s.cfg.Probe)
+	// No other machine takes a probe's jobs.
+	s.goLocked(pr.spill, !docker && !s.cfg.Probe)
 }
 
 func (s *Supervisor) drainLocked(life context.Context, pr *project, deadline time.Time) {
@@ -950,7 +947,7 @@ func (s *Supervisor) drainLocked(life context.Context, pr *project, deadline tim
 			s.mu.Lock()
 			if s.projects[pr.key] == pr {
 				delete(s.projects, pr.key)
-				if pr.isPublic() && pr.untied == nil {
+				if pr.isPublic() {
 					s.public[pr.key] = ProjectHealth{Repo: h.Repo, Identity: h.Identity, Image: h.Image, Reason: h.Reason, DockerClass: h.DockerClass}
 				}
 			}
@@ -992,7 +989,9 @@ func (s *Supervisor) closeSessions() {
 	prs := s.projectList()
 	s.mu.Unlock()
 	for _, pr := range prs {
-		pr.closeSession(context.Background())
+		for _, st := range pr.sets {
+			st.closeSession(context.Background())
+		}
 	}
 }
 
@@ -1025,8 +1024,8 @@ func (s *Supervisor) scalers() []*runner.Scaler {
 	s.mu.Unlock()
 	var out []*runner.Scaler
 	for _, pr := range prs {
-		if sc := pr.getScaler(); sc != nil && !pr.docker {
-			out = append(out, sc)
+		if !pr.docker {
+			out = append(out, pr.scalers()...)
 		}
 	}
 	return out
@@ -1097,12 +1096,6 @@ func (s *Supervisor) Snapshot() Snapshot {
 	}
 	slots, vmSlots := s.slots, s.vmSlots
 	prs := s.projectList()
-	tied := map[*project]*project{}
-	for _, pr := range prs {
-		if pr.untied != nil {
-			tied[pr.untied] = pr
-		}
-	}
 	var gone []ProjectHealth
 	for _, key := range slices.Sorted(maps.Keys(s.public)) {
 		if s.projects[key] == nil {
@@ -1123,14 +1116,7 @@ func (s *Supervisor) Snapshot() Snapshot {
 		snap.VMSlots, snap.VMInUse = vmSlots.Cap(), vmSlots.InUse()
 	}
 	for _, pr := range prs {
-		if pr.untied != nil {
-			continue
-		}
-		h := pr.health()
-		if t := tied[pr]; t != nil {
-			h = h.withTied(t.health())
-		}
-		snap.Projects = append(snap.Projects, h)
+		snap.Projects = append(snap.Projects, pr.health())
 	}
 	snap.Projects = append(snap.Projects, gone...)
 	snap.Fleet = fleet(prs, s.deps.Clock.Now().Unix())

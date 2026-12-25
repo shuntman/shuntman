@@ -206,14 +206,44 @@ func TestTiedJobsWaitForNoOtherArchitecture(t *testing.T) {
 	h.advertises(alphaTiedSet, "2")
 	h.actions.Assign(alphaTiedSet, 1)
 	h.eventually("a tied runner on the repository's image", func() bool { return len(h.docker.runners(h.imageOf("alpha"))) == 1 })
-	if n := len(h.sup.Snapshot().Projects); n != 1 {
-		t.Errorf("%d projects shown, want the repository once", n)
-	}
 	arch.Store("arm64")
 	h.advertises(alphaTiedSet, "1") // its own runner, nothing new
 }
 
-// A failed read holds nothing back.
+// After a repository was gone for a moment and is served again, its tied jobs run
+// in its image of now. Mutation: a tied scale set that outlives the project it
+// was made with.
+func TestTiedJobsFollowTheRepositoryServedAgain(t *testing.T) {
+	h := spillHarness(t, 1000)
+	h.start()
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	h.gh.edit(func() { h.gh.repos[alphaRepo].recheckErr = github.ErrNotFound })
+	h.actions.FailNextGets(1)
+	h.eventually("alpha left", func() bool { return h.actions.ScaleSet(alphaSet) == nil })
+	next := "example.invalid/alpha@sha256:" + strings.Repeat("f", 64)
+	h.setImage("alpha", next)
+	h.gh.edit(func() { h.gh.repos[alphaRepo].recheckErr = nil })
+	h.eventually("alpha served again", func() bool { return h.healthy(alphaRepo) })
+	h.actions.Assign(alphaTiedSet, 1)
+	h.eventually("a tied runner in the new image", func() bool { return len(h.docker.runners(next)) == 1 })
+}
+
+// An order that cannot be published is not followed here either: two machines
+// on different orders could each leave a job to the other. Mutation: following
+// it before it is out.
+func TestSpillFollowsAnOrderOnceItIsOut(t *testing.T) {
+	h := spillHarness(t, 1000, "ALPHA", "EXAMPLEMAC")
+	h.gh.variables = h.alphaHasRoom
+	h.gh.setErr = errors.New("github: server error")
+	h.start()
+	h.eventually("three attempts", func() bool { return len(h.gh.sets()) >= 3 })
+	if c := h.actions.Capacity(alphaSet); c != "2" {
+		t.Fatalf("advertises %s by an order no other machine has, want 2", c)
+	}
+}
+
+// A failed read holds nothing back, and waits for the next minute. Mutation:
+// reading on while the order set here is the later one.
 func TestSpillReadErrorFallsOpen(t *testing.T) {
 	h := spillHarness(t, 1000, "ALPHA")
 	var failing atomic.Bool
@@ -228,8 +258,12 @@ func TestSpillReadErrorFallsOpen(t *testing.T) {
 	failing.Store(true)
 	h.eventually("no machine is remembered", func() bool { return len(h.sup.Snapshot().Machines) == 0 })
 	h.advertises(alphaSet, "2")
-	n0 := h.gh.reads(alphaRepo)
-	h.eventually("two more reads", func() bool { return h.gh.reads(alphaRepo) >= n0+2 })
+	h.setOrder("ALPHA", "EXAMPLEMAC")
+	n0, began := h.gh.reads(alphaRepo), h.clock.Now()
+	h.eventually("six more reads", func() bool { return h.gh.reads(alphaRepo) >= n0+6 })
+	if took := h.clock.Now().Sub(began); took < 4*spillEvery {
+		t.Fatalf("six reads in %v, want one a minute beside the new order's", took)
+	}
 	if n := strings.Count(h.logs.String(), "reading the repository's variables failed"); n != 1 {
 		t.Fatalf("the failure was logged %d times, want once", n)
 	}

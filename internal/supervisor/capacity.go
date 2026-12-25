@@ -17,9 +17,8 @@ import (
 // completed as canceled and reissued. The capacity is therefore the slots the
 // project could use now: the free slots, plus its own runners and survivors,
 // whose jobs are already assigned to it. It is advertised again whenever a
-// slot is taken or given back, and is 0 while the project drains. A listener
-// reads it when it sends its next message request, so a change reaches GitHub
-// within one long poll (about 50 s).
+// slot is taken or given back, and is 0 while the project drains. A change ends
+// the open message request, so it reaches GitHub at once (promptSession).
 
 // requestCapacity asks capacities to advertise every capacity again. It never
 // blocks, so the slots' OnChange may call it under a Scaler's lock.
@@ -132,63 +131,61 @@ func (s *Supervisor) capacities(life context.Context) {
 		prs := s.projectList()
 		s.mu.Unlock()
 		for _, pr := range prs {
-			pr.advertise()
+			for _, st := range pr.sets {
+				st.advertise()
+			}
 		}
 	}
 }
 
-// newJobs is how many jobs pr would take beside those it has: the free slots
+// newJobs is how many jobs st would take beside those it has: the free slots
 // of its class, within the cap on jobs, and no more than the gate lets it
-// (offer, spill.go); the docker class reads no other machine. A docker project whose base builds
-// takes none: no clone of it starts until the build ends. It takes the
-// supervisor's lock: never call it under pr.mu.
-func (pr *project) newJobs() int {
-	if pr.building.Load() {
+// (offer, spill.go); the docker class reads no other machine. A docker project
+// whose base builds takes none: no clone of it starts until the build ends. It
+// takes the supervisor's lock: never call it under the project's mu.
+func (st *scaleSet) newJobs() int {
+	if st.building.Load() {
 		return 0
 	}
-	s, src, arch := pr.s, pr, ""
-	if pr.untied != nil {
-		src, arch = pr.untied, s.arch
-	}
-	src.mu.Lock()
-	peers, o := src.peers, src.order
-	src.mu.Unlock()
-	return offer(o, strings.ToUpper(s.machine.Name), arch, peers, s.free(pr.slots), pr.slots.Free(), s.deps.Clock.Now().Unix())
+	s := st.s
+	st.mu.Lock()
+	peers, o := st.peers, st.order
+	st.mu.Unlock()
+	return offer(o, strings.ToUpper(s.machine.Name), st.arch, peers, s.free(st.slots), st.slots.Free(), s.deps.Clock.Now().Unix())
 }
 
-// capacity is the slots pr could use now: newJobs, plus its runners and
+// capacity is the slots st could use now: newJobs, plus its runners and
 // survivors, at most every slot. It takes the supervisor's and the scaler's
-// locks: never call it under pr.mu.
-func (pr *project) capacity() int {
+// locks: never call it under the project's mu.
+func (st *scaleSet) capacity() int {
 	own := 0
-	if !pr.docker {
-		own = pr.s.survivorsOf(pr.owner())
+	if !st.docker {
+		own = st.s.survivorsOf(st.owner)
 	}
-	if sc := pr.getScaler(); sc != nil {
+	st.mu.Lock()
+	sc := st.scaler
+	st.mu.Unlock()
+	if sc != nil {
 		own += len(sc.Held())
 	}
-	return min(pr.newJobs()+own, pr.slots.Cap())
+	return min(st.newJobs()+own, st.slots.Cap())
 }
 
-// advertise gives pr's listener its capacity, 0 while it drains or the
-// machine sleeps (SetAwake).
-func (pr *project) advertise() {
-	c := pr.capacity()
-	pr.mu.Lock()
-	defer pr.mu.Unlock()
-	if pr.listener == nil {
-		return
-	}
-	if pr.draining || pr.s.asleep.Load() {
+// advertise has GitHub told st's capacity, 0 while the project drains or the
+// machine sleeps (SetAwake): a change of it ends the open poll.
+func (st *scaleSet) advertise() {
+	c := st.capacity()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.draining || st.s.asleep.Load() {
 		c = 0
 	}
-	if c != pr.advertised {
-		pr.log.Debug("advertising the scale set's capacity", "max_runners", c)
-		pr.advertised = c
-		select {
-		case pr.changed <- struct{}{}:
-		default:
-		}
+	if c == st.advertised {
+		return
 	}
-	pr.listener.SetMaxRunners(c)
+	st.log.Debug("advertising the scale set's capacity", "max_runners", c)
+	st.advertised = c
+	if st.endPoll != nil {
+		st.endPoll()
+	}
 }

@@ -24,18 +24,17 @@ import (
 	"github.com/shuntman/shuntman/internal/vm"
 )
 
-// project serves one repository's class: its image, its scale set, one
-// session at a time and the listener on it, restarted in place when it dies.
-// A repository has a container-class project and, with a docker block, a
-// docker-class one (dockerclass.go).
+// project serves one repository's class: its image, its robosled gate, what it
+// knows of the other machines, and its scale sets (scaleSet). A repository has a
+// container-class project and, with a docker block, a docker-class one
+// (dockerclass.go).
 type project struct {
 	s        *Supervisor
 	repo     string
 	identity string
-	key      string   // in s.projects: the repository, plus dockerKey for the docker class
-	docker   bool     // the docker class: each runner in a throwaway VM
-	name     string   // the scale set
-	labels   []string // the scale set's labels
+	key      string // in s.projects: the repository, plus dockerKey for the docker class
+	docker   bool   // the docker class: each runner in a throwaway VM
+	sets     []*scaleSet
 	slots    *runner.Slots
 	// remover removes a runner: its container, or a docker runner's VM.
 	remover runner.ContainerRemover
@@ -52,15 +51,6 @@ type project struct {
 	// no runner could take before GitHub revokes it.
 	base     sync.RWMutex
 	building atomic.Bool
-	// untied is set on the project of the jobs tied to this machine's
-	// architecture: the repository's container-class project, whose image,
-	// runner mount and variables it uses. Tied jobs have a scale set of their
-	// own because a scale set has one capacity for all its labels: the order
-	// holds the others back for an idle machine of the other architecture,
-	// which could never take these.
-	untied *project
-	// changed ends the listener's open poll (promptSession).
-	changed chan struct{}
 
 	mu     sync.Mutex
 	p      discovery.Project
@@ -76,31 +66,15 @@ type project struct {
 	launchErr    string
 	diskShort    bool
 	notInstalled bool
-	up           bool   // a listener runs on an open session
-	reason       string // why the project is not up
+	reason       string // why the setup failed
 	failed       bool   // setup failed; the next discovery pass starts it again
 	draining     bool
 	refreshing   bool
 	client       ScaleSets
 	gen          int // the token generation client was built with
-	scaleSetID   int
-	scaler       *runner.Scaler
-	// gate is the project's robosled gate, its scaler's Admit: always for the
+	// gate is the project's robosled gate, its scalers' Admit: always for the
 	// docker class, and for the container class when robosled is installed.
-	gate     *admit.Gate
-	listener *listener.Listener
-	// session is open, and this process opened it. Only a scale set this
-	// process holds a session on is ever deleted: the service deletes a
-	// scale set even while another process holds its session.
-	session Session
-	// opened: this process opened a session on the scale set at least once;
-	// refused: a session create was answered 409 at least once. A drain that
-	// finds no open session reopens one to delete the scale set only when
-	// opened and never refused.
-	opened, refused bool
-
-	// advertised is the capacity last given to the listener (capacity.go).
-	advertised int
+	gate *admit.Gate
 	// peers and order are what the variables last said of the machines
 	// (spill.go).
 	peers []peer
@@ -122,82 +96,94 @@ type project struct {
 	vetMu sync.Mutex
 }
 
+// scaleSet is one of a project's scale sets, with one session at a time and the
+// listener on it, restarted in place when it dies. All else is the project's.
+// A container-class project has two, because a scale set has one capacity for
+// all its labels: the order holds one back for an idle machine of any
+// architecture, but that could never take the jobs tied to this one's.
+type scaleSet struct {
+	*project
+	name   string
+	labels []string
+	arch   string // the architecture its jobs are tied to, if they are
+	// owner names it on its containers, so that a survivor counts for the
+	// scale set whose job it runs.
+	owner string
+	log   *slog.Logger
+
+	// The rest is under the project's mu.
+	up     bool   // a listener runs on an open session
+	reason string // why it is not up
+	id     int
+	scaler *runner.Scaler // nil until the project is set up
+	// session is open, and this process opened it. Only a scale set this
+	// process holds a session on is ever deleted: the service deletes a
+	// scale set even while another process holds its session.
+	session Session
+	// opened: this process opened a session on the scale set at least once;
+	// refused: a session create was answered 409 at least once. A drain that
+	// finds no open session reopens one to delete the scale set only when
+	// opened and never refused.
+	opened, refused bool
+	// advertised is the capacity GitHub is told (capacity.go); endPoll ends the
+	// poll that told it (promptSession).
+	advertised int
+	endPoll    context.CancelFunc
+}
+
 // errLeft stops a project's run when it asked for its own drain.
 var errLeft = errors.New("the repository is no longer served")
 
 // notPrivate is the reason of a project whose repository turned public.
 const notPrivate = "the repository is no longer private: its runners are refused and its containers removed"
 
-// newProject is p's project of class: "", dockerKey or tiedKey. The caller
-// holds s.mu.
-func newProject(s *Supervisor, life context.Context, p discovery.Project, class string) *project {
-	docker := class == dockerKey
-	prefix := ""
-	if s.cfg.Probe {
-		prefix = "probe-"
-	}
-	set, key, slots := prefix+p.Identity, p.Repo, s.slots
-	labels := []string{set + "-local"}
-	var remover runner.ContainerRemover = s.deps.Docker
-	var untied *project
-	switch class {
-	case tiedKey:
-		set += "-local-" + s.arch
-		key, labels, untied = p.Repo+tiedKey, []string{set}, s.projects[p.Repo]
-	case dockerKey:
-		set, key, slots, remover = p.Identity+"-docker", p.Repo+dockerKey, s.vmSlots, vmRemover{s.deps.VM}
-		labels = []string{set}
-	}
-	name := machine.ScaleSetName(set, s.machine.Name, nameLimit)
+// newProject is the project of p's class. The caller holds s.mu.
+func newProject(s *Supervisor, life context.Context, p discovery.Project, docker bool) *project {
 	ctx, cancel := context.WithCancel(life)
-	return &project{
+	pr := &project{
 		s:        s,
 		repo:     p.Repo,
 		identity: p.Identity,
-		key:      key,
+		key:      p.Repo,
 		docker:   docker,
-		name:     name,
-		labels:   append([]string{name}, labels...),
-		slots:    slots,
-		remover:  remover,
-		log:      s.log.With("repo", p.Repo, "scaleSet", name),
+		slots:    s.slots,
+		remover:  s.deps.Docker,
 		ctx:      ctx,
 		cancel:   cancel,
 		done:     make(chan struct{}),
 		p:        p,
-		reason:   "starting",
-		untied:   untied,
-		changed:  make(chan struct{}, 1),
 	}
-}
-
-// owner names the project on its containers, so that a survivor counts for
-// the scale set whose job it runs.
-func (pr *project) owner() string {
-	if pr.untied != nil {
-		return pr.labels[1]
-	}
-	return pr.identity
-}
-
-// awaitUntied waits until the untied project is set up: its image and runner
-// mount are this one's.
-func (pr *project) awaitUntied() error {
-	for pr.untied.getScaler() == nil {
-		if pr.untied.isFailed() {
-			return errors.New("the repository's project cannot be served")
+	if docker {
+		pr.key, pr.slots, pr.remover = p.Repo+dockerKey, s.vmSlots, vmRemover{s.deps.VM}
+		pr.addSet(p.Identity+"-docker", p.Identity+"-docker", p.Identity, "")
+	} else {
+		set := p.Identity
+		if s.cfg.Probe {
+			set = "probe-" + set
 		}
-		if !pr.sleep(time.Second) {
-			return pr.ctx.Err()
-		}
+		tied := set + "-local-" + s.arch
+		pr.addSet(set, set+"-local", p.Identity, "")
+		pr.addSet(tied, tied, tied, s.arch)
 	}
-	return nil
+	pr.log = pr.sets[0].log
+	return pr
 }
 
-// run sets the project up, then keeps a listener on an open session until
-// the project is cancelled. A listener that returns marks the project
-// unhealthy at once and is restarted with backoff from restartMin to
-// restartMax.
+func (pr *project) addSet(set, label, owner, arch string) {
+	name := machine.ScaleSetName(set, pr.s.machine.Name, nameLimit)
+	pr.sets = append(pr.sets, &scaleSet{
+		project: pr,
+		name:    name,
+		labels:  []string{name, label},
+		arch:    arch,
+		owner:   owner,
+		log:     pr.s.log.With("repo", pr.repo, "scaleSet", name),
+		reason:  "starting",
+	})
+}
+
+// run sets the project up, then serves its scale sets until the project is
+// cancelled.
 func (pr *project) run() {
 	defer close(pr.done)
 	if err := pr.setup(); err != nil {
@@ -224,36 +210,47 @@ func (pr *project) run() {
 		pr.mu.Unlock()
 		return
 	}
+	var sets sync.WaitGroup
+	for _, st := range pr.sets {
+		sets.Go(st.serve)
+	}
+	sets.Wait()
+}
+
+// serve keeps a listener on an open session until the project is cancelled. A
+// listener that returns marks the project unhealthy at once and is restarted
+// with backoff from restartMin to restartMax.
+func (st *scaleSet) serve() {
 	wait := restartMin
-	for pr.ctx.Err() == nil {
-		began := pr.s.deps.Clock.Now()
-		err := pr.serveOnce()
+	for st.ctx.Err() == nil {
+		began := st.s.deps.Clock.Now()
+		err := st.serveOnce()
 		if errors.Is(err, errLeft) {
-			<-pr.ctx.Done() // the drain cancels it
+			<-st.ctx.Done() // the drain cancels it
 			return
 		}
-		if pr.ctx.Err() != nil {
+		if st.ctx.Err() != nil {
 			return
 		}
 		if errors.Is(err, ErrTerminal) {
-			pr.s.fail(err)
+			st.s.fail(err)
 			return
 		}
-		pr.setDown(err.Error())
-		pr.log.Warn("the listener stopped; restarting it", "error", err.Error(), "in", wait)
-		pr.closeSession(context.Background())
-		if pr.s.deps.Clock.Now().Sub(began) >= restartMax {
+		st.setDown(err.Error())
+		st.log.Warn("the listener stopped; restarting it", "error", err.Error(), "in", wait)
+		st.closeSession(context.Background())
+		if st.s.deps.Clock.Now().Sub(began) >= restartMax {
 			wait = restartMin
 		}
-		if !pr.sleep(wait) {
+		if !st.sleep(wait) {
 			return
 		}
 		wait = min(wait*2, restartMax)
 	}
 }
 
-// setup prepares the image, the client and the scale set, and creates the
-// scaler.
+// setup prepares the image, the client and the scale sets, and creates the
+// scalers.
 func (pr *project) setup() error {
 	s := pr.s
 	pr.mu.Lock()
@@ -267,53 +264,56 @@ func (pr *project) setup() error {
 		pr.mu.Lock()
 		pr.img = img
 		pr.mu.Unlock()
-	} else if pr.untied != nil {
-		if err := pr.awaitUntied(); err != nil {
-			return err
-		}
 	} else if err := pr.ensureImage(p); err != nil {
 		return err
 	}
 	if err := pr.connect(); err != nil {
 		return err
 	}
-	id, err := pr.ensureScaleSet()
-	if err != nil {
-		return err
+	ids := map[*scaleSet]int{}
+	for _, st := range pr.sets {
+		id, err := st.ensureScaleSet()
+		if err != nil {
+			return err
+		}
+		ids[st] = id
 	}
-	start, survivors := pr.start, func() int { return s.survivorsOf(pr.owner()) }
-	var waker runner.Waker = runner.ContainerWaker{Docker: s.deps.Docker}
 	var gate *admit.Gate
 	var admitter runner.Admitter // a nil *admit.Gate would be a non-nil Admitter
-	if pr.docker {
-		start, survivors, waker = pr.startVM, nil, s.deps.VM
-	}
 	if pr.docker || s.deps.Robosled != "" {
 		gate = pr.newGate()
 		admitter = gate
 	}
-	sc := runner.NewScaler(runner.ScalerConfig{
-		ScaleSetID: id,
-		Slots:      pr.slots,
-		Start:      start,
-		JIT:        clientRef{pr},
-		Registry:   clientRef{pr},
-		Docker:     pr.remover,
-		Log:        pr.log,
-		Survivors:  survivors,
-		Vet:        pr.vetFor(),
-		Admit:      admitter,
-		Wake:       waker,
-		Clock:      s.deps.Clock,
-	})
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
-	pr.scaleSetID, pr.scaler, pr.gate = id, sc, gate
-	if pr.draining {
-		if gate != nil {
-			gate.Stop()
+	pr.gate = gate
+	if pr.draining && gate != nil {
+		gate.Stop()
+	}
+	for _, st := range pr.sets {
+		start, survivors := st.start, func() int { return s.survivorsOf(st.owner) }
+		var waker runner.Waker = runner.ContainerWaker{Docker: s.deps.Docker}
+		if pr.docker {
+			start, survivors, waker = pr.startVM, nil, s.deps.VM
 		}
-		sc.Drain()
+		st.id = ids[st]
+		st.scaler = runner.NewScaler(runner.ScalerConfig{
+			ScaleSetID: st.id,
+			Slots:      pr.slots,
+			Start:      start,
+			JIT:        clientRef{pr},
+			Registry:   clientRef{pr},
+			Docker:     pr.remover,
+			Log:        st.log,
+			Survivors:  survivors,
+			Vet:        pr.vetFor(),
+			Admit:      admitter,
+			Wake:       waker,
+			Clock:      s.deps.Clock,
+		})
+		if pr.draining {
+			st.scaler.Drain()
+		}
 	}
 	return nil
 }
@@ -368,39 +368,39 @@ func (pr *project) reauth(gen int) error {
 // it with its labels and runner updates disabled. A scale set found with other
 // labels than exactly the project's is updated to those; it is never deleted,
 // since this process may hold no session on it.
-func (pr *project) ensureScaleSet() (int, error) {
+func (st *scaleSet) ensureScaleSet() (int, error) {
 	want := scaleset.RunnerScaleSet{
-		Name:          pr.name,
+		Name:          st.name,
 		RunnerGroupID: runnerGroupID,
-		Labels:        labelsOf(pr.labels),
+		Labels:        labelsOf(st.labels),
 		RunnerSetting: scaleset.RunnerSetting{DisableUpdate: true},
 	}
 	for {
-		c, gen := pr.currentClient()
-		ss, err := c.GetRunnerScaleSet(pr.ctx, runnerGroupID, pr.name)
+		c, gen := st.currentClient()
+		ss, err := c.GetRunnerScaleSet(st.ctx, runnerGroupID, st.name)
 		switch {
 		case err == nil && ss == nil:
 			body := want
-			ss, err = c.CreateRunnerScaleSet(pr.ctx, &body)
+			ss, err = c.CreateRunnerScaleSet(st.ctx, &body)
 			if err == nil {
-				pr.log.Info("scale set created")
+				st.log.Info("scale set created")
 			}
-		case err == nil && !sameLabels(ss.Labels, pr.labels):
-			pr.log.Warn("the scale set has other labels; updating them", "labels", strings.Join(namesOf(ss.Labels), ","), "want", strings.Join(pr.labels, ","))
+		case err == nil && !sameLabels(ss.Labels, st.labels):
+			st.log.Warn("the scale set has other labels; updating them", "labels", strings.Join(namesOf(ss.Labels), ","), "want", strings.Join(st.labels, ","))
 			body := want
-			ss, err = c.UpdateRunnerScaleSet(pr.ctx, ss.ID, &body)
+			ss, err = c.UpdateRunnerScaleSet(st.ctx, ss.ID, &body)
 		}
 		switch {
 		case err == nil && ss != nil:
 			return ss.ID, nil
 		case err == nil:
-			return 0, fmt.Errorf("scale set %s: the service returned none", pr.name)
-		case isUnauthorized(err) && pr.ctx.Err() == nil:
-			if err := pr.reauth(gen); err != nil {
+			return 0, fmt.Errorf("scale set %s: the service returned none", st.name)
+		case isUnauthorized(err) && st.ctx.Err() == nil:
+			if err := st.reauth(gen); err != nil {
 				return 0, err
 			}
 		default:
-			return 0, fmt.Errorf("getting or creating scale set %s: %w", pr.name, err)
+			return 0, fmt.Errorf("getting or creating scale set %s: %w", st.name, err)
 		}
 	}
 }
@@ -439,53 +439,53 @@ func labelsOf(names []string) []scaleset.Label {
 // openSession opens the scale set's session. A 409 is retried with backoff
 // for conflictWindow, after which the scale set is held elsewhere and the
 // error is terminal.
-func (pr *project) openSession() (Session, error) {
-	clock := pr.s.deps.Clock
+func (st *scaleSet) openSession() (Session, error) {
+	clock := st.s.deps.Clock
 	began := clock.Now()
 	wait := conflictFirstWait
 	recreated := false
 	for {
-		c, gen := pr.currentClient()
-		sess, err := c.OpenSession(pr.ctx, pr.currentID(), pr.s.machine.Owner)
+		c, gen := st.currentClient()
+		sess, err := c.OpenSession(st.ctx, st.currentID(), st.s.machine.Owner)
 		if err == nil {
-			pr.mu.Lock()
-			pr.session, pr.opened = sess, true
-			pr.mu.Unlock()
+			st.mu.Lock()
+			st.session, st.opened = sess, true
+			st.mu.Unlock()
 			return sess, nil
 		}
-		if pr.ctx.Err() != nil {
-			return nil, pr.ctx.Err()
+		if st.ctx.Err() != nil {
+			return nil, st.ctx.Err()
 		}
 		switch {
 		case isUnauthorized(err):
-			if err := pr.reauth(gen); err != nil {
+			if err := st.reauth(gen); err != nil {
 				return nil, err
 			}
 		case isNotFound(err) && !recreated:
 			// The scale set was deleted under the pool: get or create it
 			// again, and point the scaler at it.
 			recreated = true
-			pr.log.Warn("the scale set is gone; getting or creating it again")
-			id, err := pr.ensureScaleSet()
+			st.log.Warn("the scale set is gone; getting or creating it again")
+			id, err := st.ensureScaleSet()
 			if err != nil {
 				return nil, err
 			}
-			pr.mu.Lock()
-			pr.scaleSetID, pr.opened, pr.refused = id, false, false
-			sc := pr.scaler
-			pr.mu.Unlock()
+			st.mu.Lock()
+			st.id, st.opened, st.refused = id, false, false
+			sc := st.scaler
+			st.mu.Unlock()
 			sc.SetScaleSetID(id)
 		case isSessionConflict(err):
-			pr.mu.Lock()
-			pr.refused = true
-			pr.mu.Unlock()
+			st.mu.Lock()
+			st.refused = true
+			st.mu.Unlock()
 			waited := clock.Now().Sub(began)
 			if waited >= conflictWindow {
-				return nil, terminal("scale set %s has an active session elsewhere: another pool, or a machine with the same name", pr.name)
+				return nil, terminal("scale set %s has an active session elsewhere: another pool, or a machine with the same name", st.name)
 			}
-			pr.log.Info("the scale set has an active session; retrying", "waited", waited.Round(time.Second))
-			if !pr.sleep(min(wait, conflictWindow-waited)) {
-				return nil, pr.ctx.Err()
+			st.log.Info("the scale set has an active session; retrying", "waited", waited.Round(time.Second))
+			if !st.sleep(min(wait, conflictWindow-waited)) {
+				return nil, st.ctx.Err()
 			}
 			wait = min(wait*2, conflictMaxWait)
 		default:
@@ -495,37 +495,30 @@ func (pr *project) openSession() (Session, error) {
 }
 
 // serveOnce opens a session and runs a listener on it until it returns.
-func (pr *project) serveOnce() error {
-	if err := pr.recheck(); err != nil {
+func (st *scaleSet) serveOnce() error {
+	if err := st.recheck(); err != nil {
 		return err
 	}
-	sess, err := pr.openSession()
+	sess, err := st.openSession()
 	if err != nil {
 		return fmt.Errorf("opening the session: %w", err)
 	}
-	maxRunners := pr.capacity()
-	pr.mu.Lock()
-	if pr.draining || pr.s.asleep.Load() {
-		maxRunners = 0
-	}
-	l, err := listener.New(promptSession{sess, pr}, listener.Config{ScaleSetID: pr.scaleSetID, MaxRunners: maxRunners, Logger: slog.New(dropPoll(pr.log.With("component", "listener").Handler()))})
+	st.advertise()
+	st.mu.Lock()
+	// MaxRunners is not used: promptSession sends the capacity.
+	l, err := listener.New(promptSession{sess, st}, listener.Config{ScaleSetID: st.id, Logger: slog.New(dropPoll(st.log.With("component", "listener").Handler()))})
 	if err == nil {
-		pr.listener, pr.up, pr.reason = l, true, ""
-		pr.advertised = maxRunners
+		st.up, st.reason = true, ""
 	}
-	sc := pr.scaler
-	pr.mu.Unlock()
+	sc := st.scaler
+	st.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("creating the listener: %w", err)
 	}
 	// A slot may have changed since the capacity was counted.
-	pr.s.requestCapacity()
-	pr.log.Info("listening")
-	err = l.Run(pr.ctx, runner.NewAdapter(sc, sess))
-	pr.mu.Lock()
-	pr.listener = nil
-	pr.mu.Unlock()
-	return fmt.Errorf("the listener stopped: %w", err)
+	st.s.requestCapacity()
+	st.log.Info("listening")
+	return fmt.Errorf("the listener stopped: %w", l.Run(st.ctx, runner.NewAdapter(sc, sess)))
 }
 
 // recheck asks GitHub again, before a session opens, whether the repository
@@ -592,7 +585,6 @@ func (pr *project) checkRepo(ctx context.Context) error {
 	case errors.Is(err, github.ErrNotFound), err == nil && !strings.EqualFold(r.FullName, pr.repo):
 		if !pr.isDraining() {
 			pr.log.Warn("the repository is gone or moved; draining", "now", r.FullName)
-			pr.setDown("the repository is gone or moved")
 			pr.s.requestDrain(pr)
 		}
 		return errLeft
@@ -620,7 +612,6 @@ func (pr *project) leavePublic() {
 		o.mu.Lock()
 		first := !o.public
 		o.public, o.privateAt = true, time.Time{}
-		o.up, o.reason = false, notPrivate
 		o.mu.Unlock()
 		if first {
 			o.log.Warn("the repository is no longer private; refusing its runners and removing its containers now")
@@ -635,32 +626,28 @@ func (pr *project) isPublic() bool {
 	return pr.public
 }
 
-func (pr *project) currentID() int {
-	pr.mu.Lock()
-	defer pr.mu.Unlock()
-	return pr.scaleSetID
+func (st *scaleSet) currentID() int {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.id
 }
 
 // start is the scaler's Start: one runner container in the project's image
 // with the project's runner mount, labelled with the project.
-func (pr *project) start(ctx context.Context, name, jit string, park bool) error {
-	src := pr
-	if pr.untied != nil {
-		src = pr.untied
-	}
-	src.mu.Lock()
-	img, m := src.img, src.mount
-	src.mu.Unlock()
-	_, err := runner.StartRunner(ctx, pr.s.deps.Docker, runner.ContainerSpec{
+func (st *scaleSet) start(ctx context.Context, name, jit string, park bool) error {
+	st.mu.Lock()
+	img, m := st.img, st.mount
+	st.mu.Unlock()
+	_, err := runner.StartRunner(ctx, st.s.deps.Docker, runner.ContainerSpec{
 		Image:    img.Ref,
 		User:     img.User,
 		Name:     name,
-		Instance: pr.s.instance,
-		Project:  pr.owner(),
+		Instance: st.s.instance,
+		Project:  st.owner,
 		Mount:    m.Spec,
 		JIT:      jit,
-		CPUs:     pr.s.cpusPerJob(),
-		Memory:   pr.s.memoryPerJob(),
+		CPUs:     st.s.cpusPerJob(),
+		Memory:   st.s.memoryPerJob(),
 		Park:     park,
 	})
 	return err
@@ -684,11 +671,11 @@ func heldBack(newest, ref, kept string, err error) string {
 // later preflight with the newest mount passes (the next release check, or
 // the next image refresh).
 func (pr *project) adopt(m runnermount.Mount) {
-	if pr.docker || pr.untied != nil {
+	if pr.docker {
 		return // a new runner release changes the base's key: the next refresh rebuilds it
 	}
 	pr.mu.Lock()
-	ready := pr.scaler != nil && !pr.draining && !pr.failed
+	ready := pr.sets[0].scaler != nil && !pr.draining && !pr.failed
 	img, cur := pr.img, pr.mount
 	pr.mu.Unlock()
 	if !ready || cur.Version == m.Version {
@@ -731,9 +718,9 @@ func (pr *project) refresh(p discovery.Project) {
 		return
 	}
 	pr.mu.Lock()
-	cur, kept, sc := pr.img, pr.mount, pr.scaler
+	cur, kept := pr.img, pr.mount
 	pr.mu.Unlock()
-	stuck := sc != nil && sc.NoJobExits() >= noJobLimit
+	stuck := pr.noJobExits() >= noJobLimit
 	if stuck {
 		pr.s.remount(pr.ctx)
 	}
@@ -776,11 +763,21 @@ func (pr *project) refresh(p discovery.Project) {
 	}
 }
 
-// resetNoJobLocked clears the scaler's no-job exits after a passed
-// preflight. pr.mu is held.
+// noJobExits is the most runners in a row that went away without a job from one
+// of the scale sets.
+func (pr *project) noJobExits() int {
+	n := 0
+	for _, sc := range pr.scalers() {
+		n = max(n, sc.NoJobExits())
+	}
+	return n
+}
+
+// resetNoJobLocked clears the scalers' no-job exits after a passed
+// preflight. pr.mu is held, and the project is set up.
 func (pr *project) resetNoJobLocked() {
-	if pr.scaler != nil {
-		pr.scaler.ResetNoJobExits()
+	for _, st := range pr.sets {
+		st.scaler.ResetNoJobExits()
 	}
 }
 
@@ -789,7 +786,7 @@ func (pr *project) resetNoJobLocked() {
 func (pr *project) claimRefresh() bool {
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
-	if pr.untied != nil || pr.refreshing || pr.draining || pr.failed || pr.scaler == nil {
+	if pr.refreshing || pr.draining || pr.failed || pr.sets[0].scaler == nil {
 		return false
 	}
 	pr.refreshing = true
@@ -813,15 +810,15 @@ func (pr *project) claimRefresh() bool {
 func (pr *project) drain(life context.Context, deadline time.Time) bool {
 	clock := pr.s.deps.Clock
 	pr.mu.Lock()
-	l, sc, gate := pr.listener, pr.scaler, pr.gate
+	gate := pr.gate
 	pr.mu.Unlock()
-	if l != nil {
-		l.SetMaxRunners(0)
+	for _, st := range pr.sets {
+		st.advertise()
 	}
 	if gate != nil {
 		gate.Stop()
 	}
-	if sc != nil {
+	for _, sc := range pr.scalers() {
 		sc.Drain()
 	}
 	pr.log.Info("draining")
@@ -830,15 +827,15 @@ func (pr *project) drain(life context.Context, deadline time.Time) bool {
 		if public && clock.Now().Before(deadline) {
 			deadline = clock.Now()
 		}
-		sc := pr.getScaler()
-		if sc == nil || len(sc.Held()) == 0 {
+		held := pr.held()
+		if held == 0 {
 			break
 		}
 		if !clock.Now().Before(deadline) {
 			if public {
-				pr.log.Warn("removing the runners of a repository no longer private", "runners", len(sc.Held()))
+				pr.log.Warn("removing the runners of a repository no longer private", "runners", held)
 			} else {
-				pr.log.Warn("the drain bound passed with runners left; removing them", "runners", len(sc.Held()))
+				pr.log.Warn("the drain bound passed with runners left; removing them", "runners", held)
 			}
 			break
 		}
@@ -853,17 +850,25 @@ func (pr *project) drain(life context.Context, deadline time.Time) bool {
 	post, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	pr.mu.Lock()
-	sc, gate = pr.scaler, pr.gate
+	gate = pr.gate
 	pr.mu.Unlock()
-	switch {
-	case gate != nil:
+	scs := pr.scalers()
+	if gate != nil {
 		// Drain before Wait: Abort does not stop a Desired from reserving.
-		sc.Drain()
+		for _, sc := range scs {
+			sc.Drain()
+		}
 		gate.Close()
-		sc.Abort()
-		sc.Wait()
-	case sc != nil && len(sc.Held()) > 0:
-		sc.Abort()
+	}
+	if gate != nil || pr.held() > 0 {
+		for _, sc := range scs {
+			sc.Abort()
+		}
+	}
+	if gate != nil {
+		for _, sc := range scs {
+			sc.Wait()
+		}
 	}
 	pr.cancel()
 	select {
@@ -871,18 +876,29 @@ func (pr *project) drain(life context.Context, deadline time.Time) bool {
 	case <-post.Done():
 		pr.log.Warn("the listener did not stop within the drain's budget; going on")
 	}
-	pr.removeLeft(post)
-	public := pr.isPublic()
-	if public && !pr.docker {
-		pr.s.removeSurvivors(post, pr.owner())
+	var sets sync.WaitGroup
+	for _, st := range pr.sets {
+		sets.Go(func() { st.leave(life, post, deadline, postEnd) })
 	}
-	held := pr.closeSession(post)
-	if !held && pr.mayReopen() {
-		held = pr.reopenToDelete(post)
+	sets.Wait()
+	return true
+}
+
+// leave ends a drained scale set within post: the runners left, the session and
+// the scale set itself, whose delete is retried until the deadline.
+func (st *scaleSet) leave(life, post context.Context, deadline, postEnd time.Time) {
+	st.removeLeft(post)
+	public := st.isPublic()
+	if public && !st.docker {
+		st.s.removeSurvivors(post, st.owner)
+	}
+	held := st.closeSession(post)
+	if !held && st.mayReopen() {
+		held = st.reopenToDelete(post)
 	}
 	if !held {
-		pr.log.Info("no session held; leaving the scale set")
-		return true
+		st.log.Info("no session held; leaving the scale set")
+		return
 	}
 	if public {
 		// GitHub counts the jobs of the runners just removed as running for
@@ -890,50 +906,51 @@ func (pr *project) drain(life context.Context, deadline time.Time) bool {
 		// bound instead.
 		deadline = postEnd
 	}
-	pr.deleteScaleSet(life, post, deadline)
-	return true
+	st.deleteScaleSet(life, post, deadline)
 }
 
 // mayReopen reports whether this process opened a session on the scale set
 // and was never refused one: then a session closed by a listener restart can
 // be opened again to prove the scale set is still this process's to delete.
-func (pr *project) mayReopen() bool {
-	pr.mu.Lock()
-	defer pr.mu.Unlock()
-	return pr.opened && !pr.refused && pr.client != nil
+func (st *scaleSet) mayReopen() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.opened && !st.refused && st.client != nil
 }
 
 // reopenToDelete opens and closes one session, once, and reports whether it
 // opened: only then may the scale set be deleted.
-func (pr *project) reopenToDelete(post context.Context) bool {
-	c, _ := pr.currentClient()
+func (st *scaleSet) reopenToDelete(post context.Context) bool {
+	c, _ := st.currentClient()
 	ctx, cancel := context.WithTimeout(post, callTimeout)
 	defer cancel()
-	sess, err := c.OpenSession(ctx, pr.currentID(), pr.s.machine.Owner)
+	sess, err := c.OpenSession(ctx, st.currentID(), st.s.machine.Owner)
 	if err != nil {
-		pr.log.Info("could not open a session to delete the scale set; leaving it", "error", err.Error())
+		st.log.Info("could not open a session to delete the scale set; leaving it", "error", err.Error())
 		return false
 	}
 	if err := sess.Close(ctx); err != nil {
-		pr.log.Warn("closing the session", "error", err.Error())
+		st.log.Warn("closing the session", "error", err.Error())
 	}
 	return true
 }
 
 // removeLeft removes the containers (or VMs) of runners still held after the
 // drain bound and releases their slots, all within post.
-func (pr *project) removeLeft(post context.Context) {
-	sc := pr.getScaler()
+func (st *scaleSet) removeLeft(post context.Context) {
+	st.mu.Lock()
+	sc := st.scaler
+	st.mu.Unlock()
 	if sc == nil {
 		return
 	}
 	for _, r := range sc.Held() {
 		ctx, cancel := context.WithTimeout(post, callTimeout)
-		if err := runner.RemoveContainer(ctx, pr.remover, r.Name); err != nil {
-			pr.log.Warn("removing a runner left after the drain", "runner", r.Name, "error", err.Error())
-			if pr.docker {
+		if err := runner.RemoveContainer(ctx, st.remover, r.Name); err != nil {
+			st.log.Warn("removing a runner left after the drain", "runner", r.Name, "error", err.Error())
+			if st.docker {
 				// Its VM may still run: the slot stays held, and the class stops until a restart.
-				pr.s.leakVM(fmt.Errorf("%w: %s: %w", vm.ErrDeleteFailed, r.Name, err))
+				st.s.leakVM(fmt.Errorf("%w: %s: %w", vm.ErrDeleteFailed, r.Name, err))
 				cancel()
 				continue
 			}
@@ -941,8 +958,8 @@ func (pr *project) removeLeft(post context.Context) {
 		// Best effort: GitHub refuses it while it still counts the job as
 		// running, and the scale set delete then leaves the set for the
 		// next start.
-		if err := pr.unregister(ctx, r.Name); err != nil {
-			pr.log.Info("unregistering a runner left after the drain", "runner", r.Name, "error", err.Error())
+		if err := st.unregister(ctx, r.Name); err != nil {
+			st.log.Info("unregistering a runner left after the drain", "runner", r.Name, "error", err.Error())
 		}
 		cancel()
 		sc.Exited(r.Name)
@@ -956,27 +973,27 @@ func (pr *project) unregister(ctx context.Context, name string) error {
 	return runner.Unregister(ctx, clientRef{pr}, name)
 }
 
-func (pr *project) deleteScaleSet(life, post context.Context, deadline time.Time) {
-	clock := pr.s.deps.Clock
+func (st *scaleSet) deleteScaleSet(life, post context.Context, deadline time.Time) {
+	clock := st.s.deps.Clock
 	for {
-		c, _ := pr.currentClient()
+		c, _ := st.currentClient()
 		ctx, cancel := context.WithTimeout(post, callTimeout)
-		err := c.DeleteRunnerScaleSet(ctx, pr.currentID())
+		err := c.DeleteRunnerScaleSet(ctx, st.currentID())
 		cancel()
 		if err == nil {
-			pr.log.Info("scale set deleted")
+			st.log.Info("scale set deleted")
 			return
 		}
 		left := deadline.Sub(clock.Now())
 		if !errors.Is(err, scaleset.JobStillRunningError) || left <= 0 {
-			pr.log.Warn("leaving the scale set for the next start", "error", err.Error())
+			st.log.Warn("leaving the scale set for the next start", "error", err.Error())
 			return
 		}
 		select {
 		case <-life.Done():
 			return
 		case <-post.Done():
-			pr.log.Warn("leaving the scale set for the next start: the drain's budget is spent")
+			st.log.Warn("leaving the scale set for the next start: the drain's budget is spent")
 			return
 		case <-clock.After(min(deleteRetry, left)):
 		}
@@ -985,18 +1002,18 @@ func (pr *project) deleteScaleSet(life, post context.Context, deadline time.Time
 
 // closeSession closes the open session, if any, within ctx, and reports
 // whether there was one.
-func (pr *project) closeSession(ctx context.Context) bool {
-	pr.mu.Lock()
-	sess := pr.session
-	pr.session = nil
-	pr.mu.Unlock()
+func (st *scaleSet) closeSession(ctx context.Context) bool {
+	st.mu.Lock()
+	sess := st.session
+	st.session = nil
+	st.mu.Unlock()
 	if sess == nil {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	if err := sess.Close(ctx); err != nil {
-		pr.log.Warn("closing the session", "error", err.Error())
+		st.log.Warn("closing the session", "error", err.Error())
 	}
 	return true
 }
@@ -1010,16 +1027,32 @@ func (pr *project) sleep(d time.Duration) bool {
 	}
 }
 
-func (pr *project) setDown(reason string) {
-	pr.mu.Lock()
-	defer pr.mu.Unlock()
-	pr.up, pr.reason = false, reason
+func (st *scaleSet) setDown(reason string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.up, st.reason = false, reason
 }
 
-func (pr *project) getScaler() *runner.Scaler {
+// scalers are the scale sets' scalers, none until the project is set up.
+func (pr *project) scalers() []*runner.Scaler {
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
-	return pr.scaler
+	var out []*runner.Scaler
+	for _, st := range pr.sets {
+		if st.scaler != nil {
+			out = append(out, st.scaler)
+		}
+	}
+	return out
+}
+
+// held is how many runners the scalers hold.
+func (pr *project) held() int {
+	n := 0
+	for _, sc := range pr.scalers() {
+		n += len(sc.Held())
+	}
+	return n
 }
 
 // markDraining reports whether the project was not draining yet, and marks it.
@@ -1061,6 +1094,10 @@ func (pr *project) health() ProjectHealth {
 		pr.launchErr = "docker vm: " + leak.Error()
 	}
 	h := ProjectHealth{Repo: pr.repo, Identity: pr.identity, Image: pr.img.Ref, DockerClass: pr.docker}
+	st := pr.sets[0]
+	if i := slices.IndexFunc(pr.sets, func(st *scaleSet) bool { return !st.up }); i >= 0 {
+		st = pr.sets[i]
+	}
 	switch {
 	case pr.public:
 		h.Reason = notPrivate
@@ -1070,10 +1107,10 @@ func (pr *project) health() ProjectHealth {
 		h.Healthy, h.NotInstalled = true, true // nothing is wrong: this Mac serves no docker jobs
 	case pr.failed:
 		h.Reason, h.Class = pr.reason, "setup"
-	case !pr.up && pr.reason == "starting":
-		h.Reason, h.Class = pr.reason, "starting"
-	case !pr.up:
-		h.Reason, h.Class = pr.reason, "down"
+	case !st.up && st.reason == "starting":
+		h.Reason, h.Class = st.reason, "starting"
+	case !st.up:
+		h.Reason, h.Class = st.reason, "down"
 	case pr.imgErr != "":
 		h.Reason, h.Class = pr.imgErr, "image"
 	case pr.mountErr != "":
@@ -1084,31 +1121,17 @@ func (pr *project) health() ProjectHealth {
 		h.Healthy = true
 	}
 	h.Stuck = slices.Clone(pr.stuck)
-	sc, gate := pr.scaler, pr.gate
+	gate := pr.gate
 	pr.mu.Unlock()
 	if gate != nil {
 		c := gate.Health()
 		h.Robosled = &c
 	}
-	if h.Healthy && sc != nil {
-		if n := sc.NoJobExits(); n >= noJobLimit {
+	if h.Healthy {
+		if n := pr.noJobExits(); n >= noJobLimit {
 			h.Healthy, h.Class = false, "runners"
 			h.Reason = fmt.Sprintf("%d runners in a row went away without starting a job: the image or the runner is broken; this clears on the next job or passed preflight", n)
 		}
-	}
-	return h
-}
-
-// withTied is the repository's health with its tied jobs' project, which
-// Snapshot does not list on its own: healthy only when both are.
-func (h ProjectHealth) withTied(tied ProjectHealth) ProjectHealth {
-	if h.Healthy && !tied.Healthy {
-		h.Healthy, h.Class, h.Reason = false, tied.Class, "jobs tied to an architecture: "+tied.Reason
-	}
-	if h.Robosled != nil && tied.Robosled != nil {
-		h.Robosled.Parked += tied.Robosled.Parked
-		h.Robosled.Held += tied.Robosled.Held
-		h.Robosled.Unbudgeted += tied.Robosled.Unbudgeted
 	}
 	return h
 }

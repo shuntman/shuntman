@@ -703,6 +703,7 @@ func (a *Actions) getMessage(w http.ResponseWriter, r *http.Request, id int) {
 			return
 		}
 		if ra := a.throttle; ra != "" {
+			a.polls[id]++
 			a.mu.Unlock()
 			w.Header().Set("Retry-After", ra)
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"message": "scripted throttle"})

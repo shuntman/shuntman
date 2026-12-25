@@ -141,3 +141,22 @@ func TestCapacityChangeEndsTheOpenPoll(t *testing.T) {
 		t.Error("ending the poll stopped the listener")
 	}
 }
+
+// While GitHub throttles the polls, a change of the capacity waits out its
+// Retry-After. Mutation: ending the poll all the same.
+func TestCapacityChangeWaitsOutARetryAfter(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	h.clientOpts = nil // the pool's own retry policy
+	h.start()
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	h.actions.ThrottlePolls("2")
+	time.Sleep(20 * fakeactions.DefaultPoll)
+	n := h.actions.Polls(alphaSet)
+	for i := range 10 {
+		h.sup.SetAwake(i%2 == 1)
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := h.actions.Polls(alphaSet) - n; got > 1 {
+		t.Fatalf("%d polls within the Retry-After, want none but its own", got)
+	}
+}
