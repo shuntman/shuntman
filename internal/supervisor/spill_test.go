@@ -210,9 +210,8 @@ func TestTiedJobsWaitForNoOtherArchitecture(t *testing.T) {
 	h.advertises(alphaTiedSet, "1") // its own runner, nothing new
 }
 
-// After a repository was gone for a moment and is served again, its tied jobs run
-// in its image of now. Mutation: a tied scale set that outlives the project it
-// was made with.
+// The tied jobs of a repository served again after a gap run in its image of now.
+// Mutation: a tied scale set that outlives the project it was made with.
 func TestTiedJobsFollowTheRepositoryServedAgain(t *testing.T) {
 	h := spillHarness(t, 1000)
 	h.start()
