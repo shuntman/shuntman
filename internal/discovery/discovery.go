@@ -58,7 +58,6 @@ type rawMarker struct {
 	Dockerfile *string      `json:"dockerfile"`
 	Inputs     *[]string    `json:"inputs"`
 	Docker     *rawDockerVM `json:"docker"`
-	Machines   any          `json:"machines"` // refused, saying what replaced it
 	Arch       *[]string    `json:"arch"`
 }
 
@@ -107,9 +106,6 @@ func ParseMarker(b []byte) (Marker, error) {
 	docker, err := parseDockerVM(raw.Docker)
 	if err != nil {
 		return Marker{}, err
-	}
-	if raw.Machines != nil {
-		return Marker{}, errors.New("marker machines is no longer a key: remove it, and set one order for every repository with shuntman order")
 	}
 	arch, err := parseList("arch", "architecture", raw.Arch, machine.ValidArch, "arm64 or amd64")
 	if err != nil {

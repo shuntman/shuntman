@@ -82,14 +82,19 @@ func ParseVar(v string, now time.Time) Order {
 	}
 	f := strings.Fields(v)
 	ms, _ := strconv.ParseInt(f[0], 10, 64)
-	if Check(f[1:]) != nil || ms > now.Add(machine.MaxAhead*time.Second).UnixMilli() {
+	if Check(f[1:]) != nil || ahead(ms, now) {
 		return Order{}
 	}
 	return Order{SetMS: ms, Machines: f[1:]}
 }
 
-// Load reads the order kept in dir, the zero Order when there is none.
-func Load(dir string) (Order, error) {
+func ahead(ms int64, now time.Time) bool {
+	return ms > now.Add(machine.MaxAhead*time.Second).UnixMilli()
+}
+
+// Load reads the order kept in dir, the zero Order when there is none, or one
+// set while the clock was ahead, which no machine follows either (ParseVar).
+func Load(dir string, now time.Time) (Order, error) {
 	path := filepath.Join(dir, fileName)
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -105,6 +110,9 @@ func Load(dir string) (Order, error) {
 	if err != nil {
 		return Order{}, fmt.Errorf("reading the machine order in %s: %w", path, err)
 	}
+	if ahead(o.SetMS, now) {
+		return Order{}, nil
+	}
 	return o, nil
 }
 
@@ -114,7 +122,7 @@ func Store(dir string, machines []string, now time.Time) (Order, error) {
 	if err := Check(machines); err != nil {
 		return Order{}, err
 	}
-	old, err := Load(dir)
+	old, err := Load(dir, now)
 	if err != nil {
 		return Order{}, err
 	}

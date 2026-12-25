@@ -93,24 +93,27 @@ func TestFailedStartsMarkTheProjectUnhealthy(t *testing.T) {
 }
 
 // With runners exiting before any job, the next image refresh preflights the
-// image again: a failure names the cause, and a pass makes the project healthy.
+// image again: a failure names the cause, and a pass makes the project healthy,
+// whichever scale set's runners they were. Mutation: clearing one of the two.
 func TestNoJobExitsClearOnAPassedPreflight(t *testing.T) {
-	h := newHarness(t, 4, 1000, "alpha") // a refresh every 50 ms
-	img := h.imageOf("alpha")
-	h.start()
-	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
-	h.setCheckErr(img, errors.New("exec: bash: not found"))
-	h.actions.Assign(alphaSet, 3)
-	h.eventually("three runners", func() bool { return len(h.docker.runners(img)) == 3 })
-	for _, r := range h.docker.runners(img) {
-		h.docker.exit(r)
+	for _, set := range []string{alphaSet, alphaTiedSet} {
+		h := newHarness(t, 4, 1000, "alpha") // a refresh every 50 ms
+		img := h.imageOf("alpha")
+		h.start()
+		h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+		h.setCheckErr(img, errors.New("exec: bash: not found"))
+		h.actions.Assign(set, 3)
+		h.eventually("three runners", func() bool { return len(h.docker.runners(img)) == 3 })
+		for _, r := range h.docker.runners(img) {
+			h.docker.exit(r)
+		}
+		h.eventually("alpha unhealthy with the preflight's reason", func() bool {
+			a, _ := h.health(alphaRepo)
+			return !a.Healthy && a.Class == "image" && strings.Contains(a.Reason, "bash: not found")
+		})
+		h.setCheckErr(img, nil)
+		h.eventually("alpha healthy after a passed preflight", func() bool { return h.healthy(alphaRepo) })
 	}
-	h.eventually("alpha unhealthy with the preflight's reason", func() bool {
-		a, _ := h.health(alphaRepo)
-		return !a.Healthy && a.Class == "image" && strings.Contains(a.Reason, "bash: not found")
-	})
-	h.setCheckErr(img, nil)
-	h.eventually("alpha healthy after a passed preflight", func() bool { return h.healthy(alphaRepo) })
 }
 
 // A refresh whose changed image fails the preflight keeps the old image for

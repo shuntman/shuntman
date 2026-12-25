@@ -44,9 +44,7 @@ func (s *Supervisor) watchQueued(ctx context.Context) {
 		prs := s.projectList()
 		s.mu.Unlock()
 		for _, pr := range prs {
-			if pr.untied == nil { // whose check covers the tied jobs too
-				s.checkQueued(ctx, pr)
-			}
+			s.checkQueued(ctx, pr)
 		}
 	}
 }
@@ -58,14 +56,17 @@ func (s *Supervisor) checkQueued(ctx context.Context, pr *project) {
 	clock := s.deps.Clock
 	now := clock.Now()
 	// A project that leaves its jobs to another machine takes none (newJobs).
-	free := pr.newJobs() > 0
-	pr.mu.Lock()
-	sc, ready := pr.scaler, pr.up && !pr.draining && !pr.failed
-	pr.mu.Unlock()
-	if ready && sc != nil {
-		ready = sc.Idle() == 0
+	free := pr.sets[0].newJobs() > 0
+	ready := true
+	for _, sc := range pr.scalers() {
+		ready = ready && sc.Idle() == 0
 	}
+	var labels []string
 	pr.mu.Lock()
+	for _, st := range pr.sets {
+		ready = ready && st.up && !pr.draining
+		labels = append(labels, st.labels...)
+	}
 	if !free || !ready {
 		pr.freeSince, pr.stuck, pr.warned = time.Time{}, nil, nil
 		pr.mu.Unlock()
@@ -90,10 +91,6 @@ func (s *Supervisor) checkQueued(ctx context.Context, pr *project) {
 	if err != nil {
 		pr.log.Debug("checking the queued jobs", "error", err.Error())
 		return
-	}
-	labels := pr.labels
-	if !pr.docker {
-		labels = append(slices.Clone(labels), labels[1]+"-"+s.arch)
 	}
 	var stuck []StuckJob
 	warned := map[int64]bool{}

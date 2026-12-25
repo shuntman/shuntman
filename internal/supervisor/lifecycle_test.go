@@ -8,9 +8,10 @@ import (
 )
 
 // A drain tells the service the scale set takes no more jobs: the listener's
-// next message request carries a maximum capacity of 0.
+// next message request carries a maximum capacity of 0, at once. Mutation: no
+// advertise in drain.
 func TestDrainSetsTheListenerCapacityToZero(t *testing.T) {
-	h := newHarness(t, 2, 1000, "alpha")
+	h := newHarness(t, 2, 1, "alpha")
 	h.start()
 	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
 	h.eventually("capacity 2 advertised", func() bool { return h.actions.Capacity(alphaSet) == "2" })

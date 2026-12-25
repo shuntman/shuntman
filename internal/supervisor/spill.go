@@ -74,18 +74,20 @@ func offer(o order.Order, self, arch string, peers []peer, room, slots int, now 
 	return n
 }
 
-// spill keeps pr.peers and pr.order current until pr ends: every spillEvery,
-// and as soon as a new order is set here, it reads the repository's variables.
-// It publishes the order set here when that is later than the repository's.
+// spill keeps pr.peers and pr.order current until pr ends: every spillEvery, and
+// once as soon as a new order is set here, it reads the repository's variables.
+// An order set here that is later than the repository's is published, and
+// followed only then: two machines on different orders could each leave a job to
+// the other.
 func (pr *project) spill() {
 	s := pr.s
 	failing := false
+	var tried int64
 	for n := 0; ; n++ {
 		mine := s.ownOrder()
-		pr.mu.Lock()
-		o := pr.order
-		pr.mu.Unlock()
-		if n%int(spillEvery/orderEvery) == 0 || mine.SetMS > o.SetMS {
+		if n%int(spillEvery/orderEvery) == 0 || mine.SetMS > tried {
+			tried = mine.SetMS
+			o := pr.order // only this goroutine writes it
 			ctx, cancel := context.WithTimeout(pr.ctx, callTimeout)
 			vars, err := s.deps.GitHub.Variables(ctx, pr.repo)
 			if (err != nil) != failing && pr.ctx.Err() == nil {
@@ -99,9 +101,10 @@ func (pr *project) spill() {
 			if err == nil {
 				o = order.ParseVar(vars[order.VarName], s.deps.Clock.Now())
 				if mine.SetMS > o.SetMS {
-					o = mine
 					if err := s.deps.GitHub.SetVariable(ctx, pr.repo, order.VarName, mine.Var()); err != nil {
-						pr.log.Warn("publishing the machine order failed; trying again", "error", err.Error())
+						pr.log.Warn("publishing the machine order failed; keeping the repository's and trying again", "error", err.Error())
+					} else {
+						o = mine
 					}
 				}
 			}
@@ -120,7 +123,7 @@ func (pr *project) spill() {
 // ownOrder is the order set on this machine, none when its file cannot be
 // read, which is logged when it starts and when the reason changes.
 func (s *Supervisor) ownOrder() order.Order {
-	o, err := order.Load(s.deps.StateDir)
+	o, err := order.Load(s.deps.StateDir, s.deps.Clock.Now())
 	why := ""
 	if err != nil {
 		why = err.Error()

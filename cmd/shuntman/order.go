@@ -34,7 +34,7 @@ func cmdOrder(args []string, stdout, stderr io.Writer, svc services) int {
 	if *none || len(names) > 0 {
 		o, err = order.Store(dir, names, svc.now())
 	} else {
-		o, err = order.Load(dir)
+		o, err = order.Load(dir, svc.now())
 	}
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "shuntman: %v\n", err)

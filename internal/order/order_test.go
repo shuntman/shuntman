@@ -47,20 +47,24 @@ func TestParseVar(t *testing.T) {
 // time alone as SetMS.
 func TestStoreAndLoad(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
-	if o, err := Load(dir); err != nil || o.SetMS != 0 {
+	if o, err := Load(dir, now); err != nil || o.SetMS != 0 {
 		t.Fatalf("no file: %+v, %v", o, err)
 	}
 	first, err := Store(dir, []string{"BETA", "ALPHA"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := Store(dir, nil, now.Add(-time.Hour))
+	second, err := Store(dir, nil, now.Add(-time.Second))
 	if err != nil || second.SetMS != first.SetMS+1 {
 		t.Fatalf("after a step back %+v, %v; want %d", second, err, first.SetMS+1)
 	}
-	got, err := Load(dir)
+	got, err := Load(dir, now)
 	if err != nil || got.SetMS != second.SetMS || got.Machines == nil || len(got.Machines) != 0 {
 		t.Fatalf("Load = %+v, %v", got, err)
+	}
+	// One set by a clock an hour ahead counts for none.
+	if o, err := Store(dir, nil, now.Add(-time.Hour)); err != nil || o.SetMS != now.Add(-time.Hour).UnixMilli() {
+		t.Fatalf("after one from the future %+v, %v", o, err)
 	}
 	path := filepath.Join(dir, fileName)
 	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {

@@ -132,8 +132,6 @@ func TestParseMarkerForms(t *testing.T) {
 		"docker unknown field":           {`{"image":"x@` + digest + `","docker":{"provision":"ci/vm/p.sh","inputs":["ci/vm"],"root":true}}`, "root"},
 		"docker block not an object":     {`{"image":"x@` + digest + `","docker":true}`, ""},
 		"docker block alone":             {`{"docker":{"provision":"ci/vm/p.sh","inputs":["ci/vm"]}}`, "exactly one"},
-		"the old machine order":          {`{"image":"x@` + digest + `","machines":["ALPHA"]}`, "shuntman order"},
-		"the old order, empty":           {`{"image":"x@` + digest + `","machines":[]}`, "shuntman order"},
 		"no architectures":               {`{"image":"x@` + digest + `","arch":[]}`, "marker arch must name at least one architecture"},
 		"GitHub's x64":                   {`{"image":"x@` + digest + `","arch":["x64"]}`, `marker arch: "x64" must be arm64 or amd64`},
 		"upper-case ARM64":               {`{"image":"x@` + digest + `","arch":["ARM64"]}`, `marker arch: "ARM64" must be arm64 or amd64`},
