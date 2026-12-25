@@ -3,8 +3,8 @@
 // SHUNTMAN_HB_<MACHINE>, at "<unix epoch> <slots> <free> <arch>"
 // (machine.Value); the routing action in a workflow treats a fresh value as
 // "a machine of that architecture is available". <free> is the slots this
-// machine would fill now, which the pools of the other machines of the same
-// architecture read to wait while one earlier in the marker's order has room.
+// machine would fill now, which the pools of the other machines read to wait
+// while one earlier in the order (SHUNTMAN_ORDER) has room.
 // A machine that can start no job says so at once: the value of a project that
 // is no longer healthy is withdrawn (machine.Withdrawn), and every value when
 // Docker goes down, the machine goes to sleep or the pool stops.
