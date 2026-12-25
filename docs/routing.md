@@ -144,8 +144,10 @@ jobs:
 `gh variable delete CI_RUNS_ON` brings them back. A job that is already queued keeps its label: cancel
 the run and re-run it.
 
-**Let `runs-on` read the heartbeats.** The jobs go to hosted runners when every machine has said that it
-is asleep or stopped. Name each machine's variable, as `gh variable list` shows it:
+**Let `runs-on` read the heartbeats.** The jobs go to hosted runners once every machine has
+withdrawn its heartbeat. A machine does so when its pool stops, when Docker is down there or the project is
+unhealthy on it, and, on a Mac only, before it sleeps. A Linux or WSL2 machine that sleeps says nothing, so
+the jobs wait for it: use this form where the last machine to go is a Mac, or a pool you stop. Name each machine's variable, as `gh variable list` shows it:
 
 ```yaml
 jobs:
@@ -154,14 +156,14 @@ jobs:
 ```
 
 A heartbeat starts with the Unix time, so with `1` until 2033, and with `0` once the machine withdrew
-it. This needs shuntman 1.1.0 or newer on every machine: an older pool withdraws nothing.
+it. A pool older than 1.1.0 withdraws nothing.
 
 | | `route` | the label | the heartbeats in `runs-on` |
 |---|---|---|---|
 | Hosted jobs per run | one, then none while a machine is fresh | none | none while a machine is awake |
 | One machine asleep or gone, another awake | the other takes the jobs | the same | the same |
-| Every machine asleep or stopped | `fallback` decides | the jobs wait | hosted |
-| The last machine lost power or its network | hosted, once its heartbeat is 5 minutes old | the jobs wait | the jobs wait: an expression has no clock |
+| Every machine withdrew its heartbeat: a Mac asleep, a pool stopped, Docker down | `fallback` decides | the jobs wait | hosted |
+| The last machine went silent: Linux or WSL2 asleep, power or network lost, a pool killed | `fallback` decides, once the heartbeat is 5 minutes old | the jobs wait | the jobs wait: an expression has no clock |
 | Shards from the free machines, and a notice that says why | yes | no | no |
 
 A waiting job fails after 24 hours in the queue. None of the three makes the pool ask GitHub for more.
@@ -180,7 +182,8 @@ jobs were still refused, and another
 where its jobs ran. In early 2025, some free organizations
 were [refused self-hosted jobs too](https://github.com/orgs/community/discussions/151956), which GitHub's
 support called a fault. This pool has not been run during a block. During one, the hosted side of the
-second form is refused as well: with every machine asleep, those jobs fail instead of waiting.
+second form is refused as well: once every machine has withdrawn its heartbeat, those jobs fail
+instead of waiting.
 
 ## Use the routing with another runner
 
