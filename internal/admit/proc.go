@@ -114,10 +114,14 @@ func (p *proc) Admitted() <-chan Grant { return p.admitted }
 func (p *proc) Done() <-chan int       { return p.done }
 
 // Withdraw sends SIGINT to robosled, and kills one that ignores it. Once the
-// child is reaped neither signals anything.
+// child is reaped neither signals anything. Then it closes stdin, so that a
+// child of robosled that waits on it ends too.
 func (p *proc) Withdraw() {
 	_ = p.cmd.Process.Signal(os.Interrupt)
-	time.AfterFunc(withdrawGrace, func() { _ = p.cmd.Process.Kill() })
+	time.AfterFunc(withdrawGrace, func() {
+		_ = p.cmd.Process.Kill()
+		p.Close()
+	})
 }
 
 // Close closes the hold's stdin.

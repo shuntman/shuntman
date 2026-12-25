@@ -398,6 +398,43 @@ func TestFailedRequestRunsUnbudgeted(t *testing.T) {
 	}
 }
 
+// onWrite is a log writer that calls itself on each line.
+type onWrite func()
+
+func (f onWrite) Write(b []byte) (int, error) { f(); return len(b), nil }
+
+// A runner that ends while its request is being given up leaves nothing in
+// the health, whichever way the request failed: its Unbind has run already
+// and none comes later. Here it ends at the log line, just before the record.
+// Mutation: recording it without a look at its context.
+func TestARunnerThatEndedIsNotRecorded(t *testing.T) {
+	for name, fail := range map[string]func(*rig, *fakeProc){
+		"exit 75":        func(_ *rig, p *fakeProc) { p.end(75) },
+		"the grace":      func(r *rig, p *fakeProc) { close(p.admitted); r.noGrant <- time.Time{} },
+		"a failed start": nil,
+	} {
+		r := newRig(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		logged := false // read only after Bind
+		r.gate.log = slog.New(slog.NewTextHandler(onWrite(func() {
+			logged = true
+			cancel()
+			r.gate.Unbind("r1")
+		}), nil))
+		if fail == nil {
+			r.robosled.err = syscall.EAGAIN
+		}
+		got := r.bind(ctx, "r1")
+		if fail != nil {
+			fail(r, r.robosled.next(t))
+		}
+		answer(t, got)
+		if h := r.gate.Health(); !logged || h != (Health{State: "idle"}) {
+			t.Errorf("%s: logged %v, health %+v; want the line, and nothing held", name, logged, h)
+		}
+	}
+}
+
 // Mutation: treating 64 like any other exit (no latch, a child per Bind)
 // turns it red.
 func TestUsageExitLatchesUnbudgeted(t *testing.T) {
@@ -721,15 +758,20 @@ func TestStartProcReadsTheLine(t *testing.T) {
 }
 
 // A withdrawn request logs nothing; a child that ignores the withdrawal is
-// killed after withdrawGrace. Mutation: no kill leaves it running; logging
-// exit 130 logs a withdrawal.
+// killed after withdrawGrace, and a child of its own that waits on the
+// request's stdin ends with it. Mutation: no kill leaves it running, as does
+// a stdin left open; logging exit 130 logs a withdrawal.
 func TestWithdrawEndsTheChild(t *testing.T) {
 	defer func(d time.Duration) { withdrawGrace = d }(withdrawGrace)
 	withdrawGrace = 200 * time.Millisecond
-	for trap, want := range map[string]int{"exit 130": 130, ":": -1} {
+	for trap, want := range map[string]int{
+		"trap 'exit 130' INT": 130,
+		"trap : INT":          -1,
+		"trap : INT; exec 3<&0; cat <&3 >/dev/null &": -1, // cat keeps stdin and stderr
+	} {
 		var logs bytes.Buffer // read only after Done
 		path := filepath.Join(t.TempDir(), "robosled")
-		script := "#!/bin/sh\ntrap '" + trap + "' INT\necho waiting >&2\necho ready\nwhile :; do sleep 0.05; done\n"
+		script := "#!/bin/sh\n" + trap + "\necho waiting >&2\nexec >/dev/null\nwhile :; do sleep 0.05; done\n"
 		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -737,16 +779,16 @@ func TestWithdrawEndsTheChild(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		<-p.Admitted() // "ready" is no grant: the trap is set
+		<-p.Admitted() // closed with stdout, no line read: the trap is set
 		p.Withdraw()
 		select {
 		case s := <-p.Done():
 			if s != want || logs.Len() != 0 {
-				t.Errorf("trap %q: exit %d, logged %q; want %d and nothing", trap, s, logs.String(), want)
+				t.Errorf("%s: exit %d, logged %q; want %d and nothing", trap, s, logs.String(), want)
 			}
 		case <-time.After(3 * time.Second):
 			_ = p.(*proc).cmd.Process.Kill()
-			t.Errorf("trap %q: the child outlived its withdrawal", trap)
+			t.Errorf("%s: the child outlived its withdrawal", trap)
 		}
 	}
 }
