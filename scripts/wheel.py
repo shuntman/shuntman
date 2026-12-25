@@ -5,7 +5,7 @@ binary, so pip, pipx and uv install the binary the release attested.
 Usage: python3 -I scripts/wheel.py OUT_DIR shuntman_<version>_<system>.tar.gz...
 
 The wheel puts `shuntman` in the environment's scripts directory and carries the archive's license
-file. The Linux binaries are static (CGO_ENABLED=0), so one wheel serves glibc and musl systems; a
+files. The Linux binaries are static (CGO_ENABLED=0), so one wheel serves glibc and musl systems; a
 macOS wheel's tag names the oldest macOS that the binary itself declares. Python standard library
 only.
 """
@@ -34,7 +34,7 @@ This package holds the `shuntman` binary of the GitHub release v{version}, taken
 own checksummed archive. `uvx shuntman version` runs it; the pool itself is installed with
 `install.sh`, as the README at https://github.com/shuntman/shuntman says.
 """
-LICENSES = ["LICENSE"]
+LICENSES = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
 CLASSIFIERS = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",

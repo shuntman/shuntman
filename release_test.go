@@ -125,3 +125,33 @@ func TestWheelsNeedEveryPlatform(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+// The binary holds other modules' code, whose licences ask that their text
+// goes with it. The file is what scripts/licenses.py finds in the build, and
+// both the archives and the wheels carry it. Mutations: a linked module left
+// out of the file; the file left out of .goreleaser.yaml or of wheel.py.
+func TestDocsThirdPartyLicenses(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3")
+	}
+	const name = "THIRD_PARTY_LICENSES.md"
+	cmd := exec.Command(python, "-I", "scripts/licenses.py")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	want, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr.String())
+	}
+	if got, err := os.ReadFile(name); err != nil || string(got) != string(want) {
+		t.Errorf("%s is not what the build links (%v): run python3 -I scripts/licenses.py > %s", name, err, name)
+	}
+	for file, line := range map[string]string{
+		".goreleaser.yaml": "\n    files:\n      - LICENSE\n      - " + name + "\n",
+		"scripts/wheel.py": "\nLICENSES = [\"LICENSE\", \"" + name + "\"]\n",
+	} {
+		if b, err := os.ReadFile(file); err != nil || !strings.Contains(string(b), line) {
+			t.Errorf("%s does not carry %s (%v)", file, name, err)
+		}
+	}
+}

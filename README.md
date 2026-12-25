@@ -660,4 +660,5 @@ describes. The code that adapts `actions/scaleset` is credited in [third_party/N
 
 ## License
 
-[MIT](LICENSE).
+[MIT](LICENSE). The binary holds other modules' code, under
+[their licenses](THIRD_PARTY_LICENSES.md).
