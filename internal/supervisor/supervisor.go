@@ -597,7 +597,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	// first, so a second one kills it).
 	s.log.Info("pool starting", "pid", os.Getpid(), "machine", m.Name, "slots", m.Slots, "instance", instance, "runner", mount.Version, "probe", s.cfg.Probe)
 	s.prune(ctx)
-	if err := s.sweep(ctx); err != nil {
+	parked, err := s.sweep(ctx)
+	if err != nil {
 		return err
 	}
 	s.sweepVMs(ctx)
@@ -614,6 +615,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	exits := subscribeHook{Docker: s.deps.Docker, onSubscribe: s.requestReconcile}
 	start(func() { runner.WatchExits(life, exits, instance, s.exited) })
 	start(func() { s.watchdog(life) })
+	for _, name := range parked {
+		start(func() { s.wakeSurvivor(life, name) })
+	}
 	start(func() { s.watchQueued(life) })
 	start(func() { s.capacities(life) })
 	start(func() { s.releases(life, arch) })
