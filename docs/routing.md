@@ -172,10 +172,12 @@ What is known about a billing block: GitHub's documentation says that
 [usage is blocked](https://docs.github.com/en/billing/concepts/product-billing/github-actions) once the
 included amount is used up without a valid payment method, that a
 [budget](https://docs.github.com/en/billing/concepts/budgets-and-alerts) can stop usage too, and that
-self-hosted runners are free. It does not say in so many words that they keep running. In December 2026, owners of personal accounts reported self-hosted
-jobs running while their hosted jobs were refused
-([one](https://github.com/FelipeMalacarne/gielinor/pull/66),
-[another](https://github.com/PersiaF04/slop-factory/pull/65)). In early 2025, some free organizations
+self-hosted runners are free. It does not say in so many words that they keep running. In
+December 2026 one owner of a personal account
+[reported](https://github.com/FelipeMalacarne/gielinor/pull/66) a self-hosted job that finished while hosted
+jobs were still refused, and another
+[moved a refused repository](https://github.com/PersiaF04/slop-factory/pull/65) to a self-hosted runner,
+where its jobs ran. In early 2025, some free organizations
 were [refused self-hosted jobs too](https://github.com/orgs/community/discussions/151956), which GitHub's
 support called a fault. This pool has not been run during a block. During one, the hosted side of the
 second form is refused as well: with every machine asleep, those jobs fail instead of waiting.
