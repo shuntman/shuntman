@@ -3,87 +3,185 @@ package supervisor
 import (
 	"context"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/order"
 )
 
-// The spillover gate. A repository's marker may order the machines
-// ("machines"); a machine then advertises a capacity of 0 for its container
-// class while a machine of its own architecture earlier in that order has a
-// fresh heartbeat with free slots, so GitHub assigns the job to that machine
-// and this one takes only what spills over. A machine of the other
-// architecture never holds it back: its tied jobs would wait behind an idle
-// machine. Each machine reads the repository's variables every spillEvery; a
-// read that fails holds nothing back.
-const spillEvery = 30 * time.Second
+// The spillover gate decides how many new container jobs of a repository this
+// machine offers to take, from what the repository's variables say of the other
+// machines (offer). None of its rules waits for a time to pass: a machine that
+// is asleep, full or gone does not count, and the capacity follows at the next
+// read. A read that fails holds nothing back.
 
-// held reports whether a machine of architecture selfArch earlier than self in
-// order has a fresh heartbeat (machine.Fresh) with free > 0 at now. Machines
-// the order does not list come
-// after the listed ones, by name. A nil order holds nothing back.
-func held(order []string, self, selfArch string, vars map[string]string, now time.Time) bool {
-	if order == nil {
-		return false
-	}
-	rank := func(m string) int {
-		if i := slices.Index(order, m); i >= 0 {
-			return i
-		}
-		return len(order)
-	}
-	for k, v := range vars {
-		m, isKey := machine.VarMachine(k)
-		epoch, _, free, arch, ok := machine.ParseValue(v)
-		if !isKey || !ok || m == self || free == 0 || arch != selfArch || !machine.Fresh(epoch, now.Unix()) {
-			continue
-		}
-		r, s := rank(m), rank(self)
-		if r < s || (r == s && m < self) {
-			return true
-		}
-	}
-	return false
+const (
+	spillEvery = time.Minute
+	// orderEvery is how often the order set on this machine is read.
+	orderEvery = 15 * time.Second
+	// peerMaxAge is how long a heartbeat counts here, in seconds: one period
+	// (heartbeat.Every) and some slack. route's is longer, because it falls
+	// back to a hosted runner, which costs money.
+	peerMaxAge = 150
+)
+
+// peer is another machine as its heartbeat for the repository shows it, or this
+// one.
+type peer struct {
+	machine, arch string
+	epoch         int64
+	free          int
 }
 
-// spill keeps pr.spillHeld current until pr ends: every spillEvery it reads
-// the repository's variables while the marker orders the machines, and asks
-// for the capacity to be advertised again when the answer changes. A failed
-// read clears the hold and is logged when the reads start or stop failing.
+func peersOf(vars map[string]string) []peer {
+	var out []peer
+	for k, v := range vars {
+		m, isKey := machine.VarMachine(k)
+		if epoch, _, free, arch, ok := machine.ParseValue(v); isKey && ok {
+			out = append(out, peer{machine: m, arch: arch, epoch: epoch, free: free})
+		}
+	}
+	return out
+}
+
+// available reports whether the machine could take jobs when it last said so,
+// and that was lately. A withdrawn heartbeat never is.
+func (p peer) available(now int64) bool {
+	return machine.Fresh(p.epoch, now) && now-p.epoch <= peerMaxAge
+}
+
+// offer is how many new jobs self offers to take, of slots free ones of which
+// robosled has memory for room:
+//
+//   - none while an available machine earlier in the order has room;
+//   - no more than room while any available machine has room, with no order too:
+//     a job taken without room only waits here;
+//   - every free slot otherwise. Capping it then would keep all jobs at GitHub
+//     for as long as one local command waits for memory.
+//
+// With arch, for the jobs tied to it, only that architecture's machines count.
+func offer(o order.Order, self, arch string, peers []peer, room, slots int, now int64) int {
+	n := slots
+	for _, p := range peers {
+		if p.machine == self || p.free == 0 || !p.available(now) || (arch != "" && p.arch != arch) {
+			continue
+		}
+		if len(o.Machines) > 0 && o.Compare(p.machine, self) < 0 {
+			return 0
+		}
+		n = min(slots, room)
+	}
+	return n
+}
+
+// spill keeps pr.peers and pr.order current until pr ends: every spillEvery,
+// and as soon as a new order is set here, it reads the repository's variables.
+// It publishes the order set here when that is later than the repository's.
 func (pr *project) spill() {
 	s := pr.s
-	s.mu.Lock()
-	self, arch := strings.ToUpper(s.machine.Name), s.arch
-	s.mu.Unlock()
 	failing := false
-	for {
+	for n := 0; ; n++ {
+		mine := s.ownOrder()
 		pr.mu.Lock()
-		order := pr.p.Marker.Machines
+		o := pr.order
 		pr.mu.Unlock()
-		hold := false
-		if order != nil {
+		if n%int(spillEvery/orderEvery) == 0 || mine.SetMS > o.SetMS {
 			ctx, cancel := context.WithTimeout(pr.ctx, callTimeout)
 			vars, err := s.deps.GitHub.Variables(ctx, pr.repo)
-			cancel()
 			if (err != nil) != failing && pr.ctx.Err() == nil {
 				failing = err != nil
 				if failing {
-					pr.log.Warn("reading the repository's variables failed; no machine earlier in its order holds this one back", "error", err.Error())
+					pr.log.Warn("reading the repository's variables failed; no other machine holds this one back", "error", err.Error())
 				} else {
 					pr.log.Info("reading the repository's variables again")
 				}
 			}
-			hold = err == nil && held(order, self, arch, vars, s.deps.Clock.Now())
-		}
-		if pr.spillHeld.Swap(hold) != hold {
-			pr.log.Info("spillover", "held", hold)
+			if err == nil {
+				o = order.ParseVar(vars[order.VarName], s.deps.Clock.Now())
+				if mine.SetMS > o.SetMS {
+					o = mine
+					if err := s.deps.GitHub.SetVariable(ctx, pr.repo, order.VarName, mine.Var()); err != nil {
+						pr.log.Warn("publishing the machine order failed; trying again", "error", err.Error())
+					}
+				}
+			}
+			cancel()
+			pr.mu.Lock()
+			pr.peers, pr.order = peersOf(vars), o
+			pr.mu.Unlock()
 			s.requestCapacity()
 		}
-		select {
-		case <-pr.ctx.Done():
+		if !pr.sleep(orderEvery) {
 			return
-		case <-s.deps.Clock.After(spillEvery):
 		}
 	}
+}
+
+// ownOrder is the order set on this machine, none when its file cannot be
+// read, which is logged when it starts and when the reason changes.
+func (s *Supervisor) ownOrder() order.Order {
+	o, err := order.Load(s.deps.StateDir)
+	why := ""
+	if err != nil {
+		why = err.Error()
+	}
+	s.mu.Lock()
+	first := why != s.orderErr
+	s.orderErr = why
+	s.mu.Unlock()
+	if first && why != "" {
+		s.log.Warn("the machine order set here is not used", "error", why)
+	}
+	return o
+}
+
+// Fleet is what the pool last read of the machine order and of every machine,
+// this one included.
+type Fleet struct {
+	// Order is the latest order seen; nil when none was ever set.
+	Order    *order.Order   `json:"order"`
+	Machines []MachineState `json:"machines"`
+}
+
+// MachineState is one machine by its newest heartbeat in any served repository.
+type MachineState struct {
+	Machine   string `json:"machine"`
+	Arch      string `json:"arch"`
+	Available bool   `json:"available"`
+	Free      int    `json:"free"`
+	// SeenUnix is the heartbeat's time, 0 for one withdrawn.
+	SeenUnix int64 `json:"seen_unix"`
+}
+
+// fleet sums up the projects' last reads. A heartbeat ahead of the clock is a
+// forger's, and never hides the machine's real one.
+func fleet(prs []*project, now int64) *Fleet {
+	f := &Fleet{Machines: []MachineState{}}
+	newest := map[string]peer{}
+	for _, pr := range prs {
+		pr.mu.Lock()
+		peers, o := pr.peers, pr.order
+		pr.mu.Unlock()
+		if o.SetMS > 0 && (f.Order == nil || o.SetMS > f.Order.SetMS) {
+			f.Order = &o
+		}
+		for _, p := range peers {
+			if had, ok := newest[p.machine]; p.epoch-now <= machine.MaxAhead && (!ok || p.epoch > had.epoch) {
+				newest[p.machine] = p
+			}
+		}
+	}
+	for _, p := range newest {
+		m := MachineState{Machine: p.machine, Arch: p.arch, Available: p.available(now), SeenUnix: p.epoch}
+		if m.Available {
+			m.Free = p.free
+		}
+		f.Machines = append(f.Machines, m)
+	}
+	var o order.Order
+	if f.Order != nil {
+		o = *f.Order
+	}
+	slices.SortFunc(f.Machines, func(a, b MachineState) int { return o.Compare(a.Machine, b.Machine) })
+	return f
 }

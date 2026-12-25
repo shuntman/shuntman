@@ -12,7 +12,7 @@ import (
 const VarPrefix = "SHUNTMAN_HB_"
 
 // varMachineRE is the <MACHINE> of a heartbeat variable's name, the one shape
-// route/route.sh, the spillover gate, the fleet view and a marker's machines
+// route/route.sh, the spillover gate, the fleet view and the machine order
 // accept.
 var varMachineRE = regexp.MustCompile(`\A[A-Z0-9]{1,12}\z`)
 
