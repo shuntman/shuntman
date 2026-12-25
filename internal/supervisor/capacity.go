@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"math"
 	"strings"
 	"time"
 
@@ -92,14 +93,19 @@ func (s *Supervisor) accounted() int {
 // fresh, less the runners started that it does not know of yet. Without one it
 // is the free slots, as on a Mac without robosled.
 func (s *Supervisor) free(slots *runner.Slots) int {
-	n, per := slots.Free(), s.memoryPerJob()>>20
+	return min(slots.Free(), s.room(slots))
+}
+
+// room is free's limit by robosled, no limit without a fresh reading.
+func (s *Supervisor) room(slots *runner.Slots) int {
+	per := s.memoryPerJob() >> 20
 	s.mu.Lock()
 	mib, at, counts := s.admitsMiB, s.admitsAt, s.admitsCounts
 	s.mu.Unlock()
 	if !at.IsZero() && s.deps.Clock.Now().Sub(at) < admitsFresh && per > 0 {
-		n = min(n, max(int(mib/per)-max(slots.InUse()-counts, 0), 0))
+		return max(int(mib/per)-max(slots.InUse()-counts, 0), 0)
 	}
-	return n
+	return math.MaxInt
 }
 
 // Wake receives once the free container slots (free) have crossed 0, either
@@ -141,17 +147,33 @@ func (s *Supervisor) capacities(life context.Context) {
 // newJobs is how many jobs st would take beside those it has: the free slots
 // of its class, within the cap on jobs, and no more than the gate lets it
 // (offer, spill.go); the docker class reads no other machine. A docker project
-// whose base builds takes none: no clone of it starts until the build ends. It
-// takes the supervisor's lock: never call it under the project's mu.
-func (st *scaleSet) newJobs() int {
-	if st.building.Load() {
-		return 0
+// whose base builds takes none: no clone of it starts until the build ends. A
+// machine that sleeps takes none (SetAwake). why says why it is none, as offer
+// does. It takes the supervisor's lock: never call it under the project's mu.
+func (st *scaleSet) newJobs() (n int, why string) {
+	if st.s.asleep.Load() {
+		return 0, "this machine is asleep, or not fully awake yet"
 	}
-	s := st.s
+	if st.building.Load() {
+		return 0, "its VM image is being built"
+	}
+	s, free := st.s, st.slots.Free()
+	if free == 0 {
+		why = "no slot is free"
+		if st.docker {
+			why = "no docker VM slot is free"
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.jobsMax > 0 {
+			why += " (docker VMs and containers share the cap on jobs)"
+		}
+		return 0, why
+	}
 	st.mu.Lock()
 	peers, o := st.peers, st.order
 	st.mu.Unlock()
-	return offer(o, strings.ToUpper(s.machine.Name), st.arch, peers, s.free(st.slots), st.slots.Free(), s.deps.Clock.Now().Unix())
+	return offer(o, strings.ToUpper(s.machine.Name), st.arch, peers, min(free, s.room(st.slots)), free, s.deps.Clock.Now().Unix())
 }
 
 // capacity is the slots st could use now: newJobs, plus its runners and
@@ -168,7 +190,8 @@ func (st *scaleSet) capacity() int {
 	if sc != nil {
 		own += len(sc.Held())
 	}
-	return min(st.newJobs()+own, st.slots.Cap())
+	n, _ := st.newJobs()
+	return min(n+own, st.slots.Cap())
 }
 
 // advertise has GitHub told st's capacity, 0 while the project drains or the
