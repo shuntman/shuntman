@@ -41,6 +41,7 @@ archives:
     # systemd/ on Linux.
     files:
       - LICENSE
+      - THIRD_PARTY_LICENSES.md
       - src: launchd/io.github.shuntman.plist.tmpl
         dst: launchd/io.github.shuntman.plist.tmpl
       - src: systemd/shuntman.service.tmpl

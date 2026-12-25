@@ -8,6 +8,8 @@
 - Run `go test -race ./...` before every change. CI runs the same command, except on a change to
   `*.md` files and `docs/img` alone: then it runs only the tests that read the docs, and skips
   `docker-linux` and e2e. Name a test that reads a document `TestDocs…`, so that it runs there.
+- After a change to the modules, run `python3 -I scripts/licenses.py > THIRD_PARTY_LICENSES.md`. A test
+  fails while the file lacks the license of a module that the binary links.
 - CI also runs `gofmt -l .`, `go vet`, `staticcheck`, `govulncheck`, `actionlint` and `shellcheck`
   on every script. Run them locally with the same versions the workflow installs.
 - A test ships with the mutation that reddens it. If you add an assertion, break the code under
