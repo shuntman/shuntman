@@ -103,7 +103,8 @@ func TestFreeSlotsCrossingZeroWakesTheHeartbeat(t *testing.T) {
 }
 
 // Asleep, every class advertises 0, its own running job or not; awake again,
-// its slots. Mutation: advertise without the asleep check.
+// its slots. Mutations: advertise without the asleep check;
+// a health that does not say so.
 func TestCapacityIsZeroWhileAsleep(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
 	h.withDocker("alpha")
@@ -118,8 +119,17 @@ func TestCapacityIsZeroWhileAsleep(t *testing.T) {
 	h.eventually("a runner", func() bool { return len(h.docker.runners(h.imageOf("alpha"))) == 1 })
 	h.sup.SetAwake(false)
 	h.eventually("asleep", is("0", "0"))
+	why := func(want string) {
+		t.Helper()
+		ps := h.sup.Snapshot().Projects
+		if len(ps) != 2 || ps[0].NoNewJobs != want || ps[1].NoNewJobs != want {
+			t.Fatalf("both classes: %+v, want %q", ps, want)
+		}
+	}
+	why("this machine is asleep, or not fully awake yet")
 	h.sup.SetAwake(true)
 	h.eventually("awake again", is("2", "1"))
+	why("")
 }
 
 // A change of the capacity reaches GitHub at once, not when the open poll

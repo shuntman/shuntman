@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 	"github.com/shuntman/shuntman/internal/ghauth"
 	"github.com/shuntman/shuntman/internal/github"
 	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/power"
 	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
@@ -50,17 +52,38 @@ func routeRegexps() (key, value *regexp.Regexp) {
 
 type write struct{ repo, name, value string }
 
+// fakeVars keeps the withdrawals (epoch 0) apart from the beats.
 type fakeVars struct {
-	mu     sync.Mutex
-	writes []write
-	err    error
+	mu        sync.Mutex
+	writes    []write
+	withdrawn []write
+	err       error
 }
 
-func (f *fakeVars) SetVariable(_ context.Context, repo, name, value string) error {
+func (f *fakeVars) SetVariable(ctx context.Context, repo, name, value string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.writes = append(f.writes, write{repo, name, value})
+	if strings.HasPrefix(value, "0 ") {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		f.withdrawn = append(f.withdrawn, write{repo, name, value})
+	} else {
+		f.writes = append(f.writes, write{repo, name, value})
+	}
 	return f.err
+}
+
+// taken is the repositories whose heartbeat was withdrawn, in order.
+func (f *fakeVars) taken() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var repos []string
+	for _, w := range f.withdrawn {
+		repos = append(repos, w.repo+" "+w.value)
+	}
+	slices.Sort(repos)
+	return strings.Join(repos, ", ")
 }
 
 func (f *fakeVars) all() []write {
@@ -82,6 +105,12 @@ func (f *fakeSnap) get() supervisor.Snapshot {
 	defer f.mu.Unlock()
 	f.calls++
 	return f.snap
+}
+
+func (f *fakeSnap) set(s supervisor.Snapshot) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.snap = s
 }
 
 func (f *fakeSnap) count() int {
@@ -384,16 +413,16 @@ func TestHeartbeatOnFreeChange(t *testing.T) {
 	vars := &fakeVars{}
 	wake := make(chan struct{}, 1)
 	start(t, Config{Every: Every, Snapshot: snap.get, Vars: vars, Wake: wake, Now: clock.Now, After: clock.After})
-	waitFor(t, "the first beat", func() bool { return len(vars.all()) == 1 && clock.pending() == 1 })
+	waitFor(t, "the first beat", func() bool { return len(vars.all()) == 1 && clock.pending() == 2 })
 	clock.advance(5 * time.Second)
 	wake <- struct{}{}
-	waitFor(t, "the wake to be heard", func() bool { return clock.pending() == 2 })
+	waitFor(t, "the wake to be heard", func() bool { return clock.pending() == 3 })
 	clock.advance(9 * time.Second)
 	if n := len(vars.all()); n != 1 {
 		t.Fatalf("%d writes 14 s after the first beat, want 1", n)
 	}
 	clock.advance(time.Second)
-	waitFor(t, "a beat 15 s after the first", func() bool { return len(vars.all()) == 2 && clock.pending() == 2 })
+	waitFor(t, "a beat 15 s after the first", func() bool { return len(vars.all()) == 2 && clock.pending() == 3 })
 	if w := vars.all()[1]; w.value != "1800000015 2 0 amd64" {
 		t.Fatalf("value = %q, want the beat at 15 s", w.value)
 	}
@@ -531,5 +560,90 @@ func TestHeartbeatLogsAFailureWithoutTheValue(t *testing.T) {
 	<-done
 	if !strings.Contains(buf.String(), "example/alpha") || !strings.Contains(buf.String(), "boom") {
 		t.Fatalf("log = %q, want the repository and the error", buf.String())
+	}
+}
+
+// Asleep: the heartbeats are withdrawn before the machine is let go, and nothing is written, whatever wakes or time pass, until
+// it is awake again; then it beats at once. Mutations: answer first; keep the
+// timers while asleep; leave the beat after a wake to its period.
+func TestHeartbeatAsleep(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1_800_000_000, 0)}
+	snap := &fakeSnap{snap: snapshot(2, project("example/alpha", true), project("example/beta", false))}
+	vars := &fakeVars{}
+	wake, events := make(chan struct{}), make(chan power.Event, 1)
+	start(t, Config{Every: Every, Snapshot: snap.get, Vars: vars, Wake: wake, Now: clock.Now, After: clock.After, Power: events})
+	waitFor(t, "the first beat", func() bool { return len(vars.all()) == 1 })
+	atAnswer := make(chan string, 1)
+	events <- power.Event{Answer: func() { atAnswer <- vars.taken() }}
+	if got := <-atAnswer; got != "example/alpha 0 2 0 amd64" {
+		t.Fatalf("when the machine was let go: %q", got)
+	}
+	for range 3 { // a maintenance wake: time passes and slots change
+		clock.advance(Every)
+		wake <- struct{}{}
+	}
+	if n := len(vars.all()); n != 1 {
+		t.Fatalf("%d beats, want none while asleep", n-1)
+	}
+	events <- power.Event{Awake: true, Answer: func() {}}
+	waitFor(t, "a beat at the wake", func() bool { return len(vars.all()) == 2 })
+}
+
+// A project that turns unhealthy, or Docker going down, withdraws within
+// checkEvery what was written, once; healthy again, it beats before its period.
+// Mutations: withdraw everything; wait for the period.
+func TestHeartbeatWithdrawsWhatCannotRun(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1_800_000_000, 0)}
+	both := snapshot(2, project("example/alpha", true), project("example/beta", true))
+	snap, vars := &fakeSnap{snap: both}, &fakeVars{}
+	start(t, Config{Every: Every, Snapshot: snap.get, Vars: vars, Now: clock.Now, After: clock.After})
+	waitFor(t, "the first beat", func() bool { return len(vars.all()) == 2 && clock.pending() == 2 })
+	snap.set(snapshot(2, project("example/alpha", true), project("example/beta", false)))
+	clock.advance(checkEvery)
+	waitFor(t, "beta withdrawn", func() bool { return vars.taken() == "example/beta 0 2 0 amd64" && clock.pending() == 2 })
+	down := both
+	down.Docker = false
+	snap.set(down)
+	clock.advance(checkEvery)
+	waitFor(t, "alpha withdrawn", func() bool {
+		return vars.taken() == "example/alpha 0 2 0 amd64, example/beta 0 2 0 amd64" && clock.pending() == 2
+	})
+	snap.set(both)
+	clock.advance(checkEvery)
+	waitFor(t, "both back", func() bool { return len(vars.all()) == 4 })
+}
+
+// A stopping pool withdraws; afterwards a sleep is still answered at once, as
+// the drain may take long. Mutation: Run returns without either.
+func TestHeartbeatStopWithdraws(t *testing.T) {
+	vars, events := &fakeVars{}, make(chan power.Event, 1)
+	stop := start(t, Config{Every: time.Hour, Snapshot: (&fakeSnap{snap: snapshot(2, project("example/alpha", true))}).get, Vars: vars, Power: events})
+	waitFor(t, "a heartbeat", func() bool { return len(vars.all()) == 1 })
+	stop()
+	if got := vars.taken(); got != "example/alpha 0 2 0 amd64" {
+		t.Fatalf("withdrawn at the stop: %q", got)
+	}
+	answered := make(chan struct{})
+	events <- power.Event{Answer: func() { close(answered) }}
+	select {
+	case <-answered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a sleep during the drain was not answered")
+	}
+}
+
+// A failed beat is tried again after wakeGap, once: right after a wake the
+// network may not be up yet. Mutations: no second try; one after every failure.
+func TestHeartbeatTriesAFailedBeatAgainOnce(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1_800_000_000, 0)}
+	vars := &fakeVars{err: errors.New("no route to host")}
+	start(t, Config{Every: Every, Snapshot: (&fakeSnap{snap: snapshot(2, project("example/alpha", true))}).get, Vars: vars, Now: clock.Now, After: clock.After})
+	waitFor(t, "the first beat", func() bool { return len(vars.all()) == 1 && clock.pending() == 3 })
+	clock.advance(wakeGap)
+	waitFor(t, "the second try", func() bool { return len(vars.all()) == 2 && clock.pending() == 3 })
+	clock.advance(wakeGap)
+	time.Sleep(20 * time.Millisecond) // a third try would show by now
+	if n := len(vars.all()); n != 2 {
+		t.Fatalf("%d tries, want the next at its period", n)
 	}
 }

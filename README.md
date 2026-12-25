@@ -404,16 +404,19 @@ architecture, has a free slot and a heartbeat at most 150 seconds old; with
 [robosled](docs/runbook.md#robosled), it also takes no more jobs than its memory holds while any other machine
 has room, with an order or without. Jobs tied to an architecture wait only for machines of that architecture.
 Without an order, every fresh machine takes jobs as it can. The docker class is never held back.
+`shuntman status` on a machine that takes no new job says why, such as
+`healthy, takes no new job: ALPHA comes first in the machine order and has room`.
 
 ### What happens when no machine is awake
 
 When `route` falls back in `auto` mode, it says so in the run, as an annotation on the `route` job.
-The jobs still run, on the hosted label. With the workflow of step 3, the three cases read:
+The jobs still run, on the hosted label. With the workflow of step 3, the four cases read:
 
 ```
 ::notice title=shuntman::no heartbeat found; running on ubuntu-24.04-arm
 ::warning title=shuntman::no fresh heartbeat (the newest, SHUNTMAN_HB_EXAMPLEMACBO, is 1d 18h old); running on ubuntu-24.04-arm
 ::warning title=shuntman::no fresh heartbeat (the newest, SHUNTMAN_HB_EXAMPLEMACBO, is in the future); running on ubuntu-24.04-arm
+::warning title=shuntman::no fresh heartbeat (the newest, SHUNTMAN_HB_EXAMPLEMACBO, is asleep or stopped); running on ubuntu-24.04-arm
 ```
 
 - The notice: the repository has no heartbeat variable at all. No machine has ever published one, or
@@ -423,6 +426,8 @@ The jobs still run, on the hosted label. With the workflow of step 3, the three 
   [CI went hosted](docs/runbook.md#ci-went-hosted).
 - The second warning: the newest heartbeat is more than 30 seconds ahead of the runner's clock; fix
   that machine's clock.
+- The third warning: that machine said it can start no jobs: it is asleep, its pool stopped, Docker is
+  down there, or the project is unhealthy on it.
 
 `mode: hosted` forces the hosted label and prints no annotation. The `fallback` input changes what
 `auto` does when no machine is fresh: `wait` keeps the local label, so the jobs wait for one, and `skip`
@@ -538,8 +543,8 @@ can still reach your LAN and some host services. [SECURITY.md](SECURITY.md) list
 
 ### What happens when my machine is asleep or offline?
 
-Every machine writes a heartbeat into a repository variable. A heartbeat older than five minutes
-counts as stale. When no machine for the job has a fresh one, the `route` job applies your
+Every machine writes a heartbeat into a repository variable. A Mac withdraws it before it sleeps, as
+any machine does when its pool stops; one that goes offline without a word counts as stale after five minutes. When no machine for the job has a fresh one, the `route` job applies your
 `fallback` setting:
 - `hosted` (the default): the jobs go to GitHub-hosted runners, and the run says why;
 - `wait`: the jobs keep your machines' label and start when one wakes up;
