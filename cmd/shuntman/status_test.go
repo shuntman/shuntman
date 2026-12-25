@@ -69,6 +69,18 @@ func TestStatusSaysWhyNoNewJobIsTaken(t *testing.T) {
 	}
 }
 
+// Mutation: a slot in use and nothing else.
+func TestStatusNamesARunnerThatIsNotWoken(t *testing.T) {
+	snap := statusFixture()
+	snap.Unwoken = []string{"shuntman-a\x1b"}
+	svc, _ := statusServices(http.StatusOK, snap, nil)
+	const want = "\nrunner shuntman-a\\u001b of an earlier pool may still be parked: waking it has not worked yet and is tried again. " +
+		"If its job on GitHub has not begun its steps, cancel it there to end it\n"
+	if _, stdout, _ := do(t, svc, "status"); !strings.Contains(stdout, want) {
+		t.Fatalf("stdout:\n%s\nwant:\n%s", stdout, want)
+	}
+}
+
 // Mutation: leaving the order that nobody follows to the log.
 func TestStatusSaysThatTheOrderIsNotPublished(t *testing.T) {
 	snap := statusFixture()

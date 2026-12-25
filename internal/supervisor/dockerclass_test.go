@@ -1334,7 +1334,8 @@ func TestRestartWakesOnlyParkedSurvivors(t *testing.T) {
 // A wake that fails is tried again until it succeeds or the runner ends, and
 // the runner is never removed: one woken before the restart has the label too,
 // and runs its job. Mutations: one try; no end at a success, or at the
-// runner's exit; removing the runner.
+// runner's exit; removing the runner. The state names it until then, and so
+// does a stop. Mutation: naming one that is woken.
 func TestAParkedSurvivorIsWokenUntilItWorks(t *testing.T) {
 	const failing = "shuntman-uuuuuuuuuuuu"
 	h := newHarness(t, 3, 100, "alpha")
@@ -1354,6 +1355,9 @@ func TestAParkedSurvivorIsWokenUntilItWorks(t *testing.T) {
 	}
 	h.start()
 	h.eventually("each tried again", func() bool { return wakes(survivorA) > 2 && wakes(survivorB) > 2 && wakes(failing) > 2 })
+	if u := h.sup.Snapshot().Unwoken; !slices.Equal(u, []string{survivorA, survivorB, failing}) {
+		t.Fatalf("unwoken %v, want all three", u)
+	}
 
 	h.docker.mu.Lock()
 	h.docker.execExit[survivorA] = 0
@@ -1373,6 +1377,17 @@ func TestAParkedSurvivorIsWokenUntilItWorks(t *testing.T) {
 	}
 	if l := h.linesWith("waking a parked runner of the previous run"); len(l) != 3 {
 		t.Fatalf("%d warnings, want one for each: %q", len(l), l)
+	}
+	if u := h.sup.Snapshot().Unwoken; !slices.Equal(u, []string{failing}) {
+		t.Fatalf("unwoken %v, want the third alone", u)
+	}
+
+	h.cancel()
+	if err := h.wait(defaultWait); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if l := h.linesWith("stopping beside a runner"); len(l) != 1 || !strings.Contains(l[0], "runner="+failing) {
+		t.Fatalf("the stop names %q, want the third runner", l)
 	}
 }
 

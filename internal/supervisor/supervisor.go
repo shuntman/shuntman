@@ -313,6 +313,10 @@ type Snapshot struct {
 	// Jobs is the cap on jobs from the settings file.
 	Jobs     JobsHealth      `json:"jobs"`
 	Projects []ProjectHealth `json:"projects"`
+	// Unwoken is the runners an earlier pool launched parked that this one has
+	// not woken yet (survivors.go), by name; absent when there are none, and in
+	// the redacted body.
+	Unwoken []string `json:"unwoken,omitempty"`
 	// Fleet is the machine order and the machines; the redacted body leaves
 	// it out.
 	*Fleet
@@ -613,8 +617,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	// first, so a second one kills it).
 	s.log.Info("pool starting", "pid", os.Getpid(), "machine", m.Name, "slots", m.Slots, "instance", instance, "runner", mount.Version, "probe", s.cfg.Probe)
 	s.prune(ctx)
-	parked, err := s.sweep(ctx)
-	if err != nil {
+	if err := s.sweep(ctx); err != nil {
 		return err
 	}
 	s.sweepVMs(ctx)
@@ -631,7 +634,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	exits := subscribeHook{Docker: s.deps.Docker, onSubscribe: s.requestReconcile}
 	start(func() { runner.WatchExits(life, exits, instance, s.exited) })
 	start(func() { s.watchdog(life) })
-	for _, name := range parked {
+	for _, name := range s.unwoken() {
 		start(func() { s.wakeSurvivor(life, name) })
 	}
 	start(func() { s.watchQueued(life) })
@@ -716,6 +719,9 @@ func (s *Supervisor) shutdown(life context.Context, stopLife context.CancelFunc)
 	}()
 	select {
 	case <-done:
+		for _, name := range s.unwoken() {
+			s.log.Warn("stopping beside a runner of an earlier pool that is not woken; start the pool again, or cancel its job on GitHub if its steps have not begun", "runner", name)
+		}
 		s.log.Info("drained")
 		return nil
 	case err := <-s.fatal:
@@ -1157,6 +1163,7 @@ func (s *Supervisor) Snapshot() Snapshot {
 		snap.Projects = append(snap.Projects, pr.health())
 	}
 	snap.Projects = append(snap.Projects, gone...)
+	snap.Unwoken = s.unwoken()
 	snap.Fleet = fleet(prs, s.deps.Clock.Now().Unix())
 	return snap
 }
