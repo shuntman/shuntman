@@ -99,24 +99,36 @@ jobs:
           echo "runner $runner: uid $uid, memory.max $mem, pids.max $pids, privileged $priv" | tee -a "$GITHUB_STEP_SUMMARY"
           if ! { [[ $runner == shuntman-* ]] && [ "$uid" = 1001 ] && [ "$mem" = "$hmem" ] && [ "$hmem" -gt 0 ] &&
             [ "$pids" = 4096 ] && [ "$priv" = false ] && docker exec "$cid" test -f /.dockerenv; }; then fail "not the pool's container"; fi
-          # The runner reads its configuration from this variable and must not hand it to a step, here the
-          # worker's child. Names only, never a value. The listener has it, or the check looks at nothing.
+          # The runner reads its configuration from this variable and must not hand it to a step: a child of
+          # the worker with GITHUB_ACTION, which the runner's own children, such as tar, do not get. Names
+          # only, never a value. The listener has it, or the check looks at nothing.
           # shellcheck disable=SC2016 # expanded in the container
           docker exec "$cid" bash -c '
-            pid() { grep -lx "$1" /proc/[0-9]*/status 2> /dev/null | head -n 1 | cut -d/ -f3; }
-            has() { tr "\0" "\n" < "/proc/$1/environ" | cut -d= -f1 | grep -qix "$2"; }
+            die() { echo "$*"; exit 1; }
+            pids() { grep -lx "$1" /proc/[0-9]*/status 2> /dev/null | cut -d/ -f3; }
+            names() { tr "\0" "\n" < "/proc/$1/environ" | cut -d= -f1; }
+            has() { grep -qix "$2" <<< "$1"; }
+            name=ACTIONS_RUNNER_INPUT_JITCONFIG
+            step=
             for _ in $(seq 30); do
-              worker="$(pid "Name:[[:space:]]*Runner.Worker")"
-              step="$([ -z "$worker" ] || pid "PPid:[[:space:]]*$worker")"
-              [ -z "$step" ] || break
+              worker="$(pids "Name:[[:space:]]*Runner.Worker" | head -n 1)"
+              for p in $([ -z "$worker" ] || pids "PPid:[[:space:]]*$worker"); do
+                step="$(names "$p" 2> /dev/null)"
+                if has "$step" GITHUB_ACTION; then break 2; fi
+                step=
+              done
               sleep 1
             done
-            listener="$(pid "Name:[[:space:]]*Runner.Listener")"
-            name=ACTIONS_RUNNER_INPUT_JITCONFIG
-            has "$listener" $name && echo "listener: $name present" || exit 1
-            has "$step" GITHUB_ACTIONS || exit 1
-            for p in "$worker" "$step"; do if has "$p" $name; then echo "worker or step: $name present"; exit 1; fi; done
-            echo "worker and step: $name absent"' | tee -a "$GITHUB_STEP_SUMMARY" || fail "the variable is not where it must be"
+            [ -n "$worker" ] || die "no worker in 30 s"
+            [ -n "$step" ] || die "worker: no step in 30 s"
+            worker="$(names "$worker")"
+            [ -n "$worker" ] || die "worker: gone"
+            listener="$(names "$(pids "Name:[[:space:]]*Runner.Listener" | head -n 1)")"
+            [ -n "$listener" ] || die "no listener"
+            has "$listener" $name || die "listener: $name absent"
+            ! has "$worker" $name || die "worker: $name present"
+            ! has "$step" $name || die "step: $name present"
+            echo "listener: $name present; worker and step: absent"' | tee -a "$GITHUB_STEP_SUMMARY" || fail "the check of the runner's variable failed, see the line above"
           timeout 600 gh run watch "$run" -R "$REPO" --exit-status --interval 10 > /dev/null || fail "the job did not succeed"
           [ "$(job '[.conclusion, .runner_name, (.labels | join(","))] | join(" ")')" = "success $runner $LABEL" ] || fail "the job's record differs"
           run="$tied"
