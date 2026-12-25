@@ -498,9 +498,10 @@ takes effect without a restart; a lowered cap stops no running job. `shuntman st
 the last valid cap staying in force, and reported (`config invalid`); the runbook has
 [the details](docs/runbook.md#limiting-concurrent-jobs). Nothing writes the file for you.
 
-[robosled](https://github.com/robosled/robosled) is a separate, optional memory guard for macOS
-(Linux experimental); the pool runs without it, and finds it on any OS. The pool has run with it on
-macOS only. Where robosled is installed
+[robosled](https://github.com/robosled/robosled) is a separate, optional queue that starts
+the builds and tests of coding agents when their memory is free, on macOS, Linux and WSL2
+([how the two work together](https://robosled.dev/robosled-and-shuntman/)). The pool runs without it, and
+finds it on any OS. The pool has run with it on macOS only. Where robosled is installed
 ([runbook](docs/runbook.md#robosled)), each job's runner takes its job at once and
 parks before the first step until robosled admits its memory; `shuntman status` shows the parked runners
 (`robosled: parked 1, held 0`), and the heartbeat reports no more free slots than robosled has memory
@@ -651,6 +652,10 @@ It can be, depending on your machine and your jobs.
   when CI went hosted, a repository is not served or a job stays queued.
 - [docs/routing.md](docs/routing.md): the `route` action's inputs and outputs, the sharded form, the
   heartbeat format, and the routing with another runner.
+- [docs/fallback-to-github-hosted-runners.md](docs/fallback-to-github-hosted-runners.md): fall back to
+  GitHub-hosted runners when your self-hosted runner is offline, with this pool or any other runner.
+- [docs/one-runner-for-several-repositories.md](docs/one-runner-for-several-repositories.md): one
+  self-hosted runner for several repositories of a personal account, in three ways.
 - [docs/docker-class.md](docs/docker-class.md): jobs that need Docker, one throwaway VM per job.
 - [skills/shuntman/SKILL.md](skills/shuntman/SKILL.md): the Quick Start as an Agent Skill, for a
   coding agent that sets the pool up with you.
