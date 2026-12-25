@@ -324,14 +324,14 @@ func (f *fakeExec) ExecInspect(context.Context, string, client.ExecInspectOption
 	return client.ExecInspectResult{ExitCode: f.exit}, nil
 }
 
-// The wake runs the read-only mount's park.sh --wake with the runner's HOME;
-// a non-zero exit is an error.
+// The wake runs the read-only mount's park.sh --wake in the container's own
+// environment; a non-zero exit is an error.
 func TestContainerWakerRunsParkWake(t *testing.T) {
 	f := &fakeExec{}
 	if err := (ContainerWaker{f}).Wake(context.Background(), "shuntman-alpha-1"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.create.Cmd, []string{"/opt/shuntman/park.sh", "--wake"}) || !slices.Equal(f.create.Env, []string{"HOME=/tmp/home"}) || f.create.AttachStdout || f.create.User != "" {
+	if !slices.Equal(f.create.Cmd, []string{"/opt/shuntman/park.sh", "--wake"}) || len(f.create.Env) != 0 || f.create.AttachStdout || f.create.User != "" {
 		t.Fatalf("exec %+v", f.create)
 	}
 	f.exit = 1
