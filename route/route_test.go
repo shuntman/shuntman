@@ -454,6 +454,13 @@ func TestRouteNoAnnotationWhenForcedHosted(t *testing.T) {
 	}
 }
 
+// A withdrawn heartbeat is never fresh and has no age. Mutation: no case for
+// epoch 0, and the machine is 11d 13h old.
+func TestRouteAsleepOrStopped(t *testing.T) {
+	r := runRoute(t, map[string]string{"VARS_JSON": `{"SHUNTMAN_HB_M1":"0 4 0 arm64"}`})
+	wantOneAnnotation(t, r, "::warning title=shuntman::no fresh heartbeat (the newest, SHUNTMAN_HB_M1, is asleep or stopped); running on ubuntu-24.04")
+}
+
 func TestFmtAge(t *testing.T) {
 	cases := []struct {
 		age  int
