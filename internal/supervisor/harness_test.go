@@ -482,6 +482,10 @@ func (g *fakeGitHub) SetVariable(_ context.Context, full, name, value string) er
 	return g.setErr
 }
 
+func (g *fakeGitHub) Quota(now time.Time) *github.Quota {
+	return &github.Quota{Limit: 5000, Left: 7, ResetUnix: now.Add(time.Hour).Unix()}
+}
+
 func (g *fakeGitHub) sets() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()

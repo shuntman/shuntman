@@ -587,6 +587,7 @@ The fields:
 | `order` | the latest machine order this pool has seen, `set_ms` (Unix milliseconds) and `machines`; `null` when none was ever set |
 | `machines` | every machine with a heartbeat in a served repository, this one included, in that order: `machine`, `arch`, `available`, `free` slots and `seen_unix`, the heartbeat's time |
 | `unwoken` | the runners an earlier pool left [parked](#robosled) that this one failed to wake so far, `runner` and `repo` (absent while the pool does not serve it); absent when there are none. The wake is tried again until it works. One may already run its job, so cancel the job on GitHub only if no step after `Set up runner` has begun: a parked job waits in that step |
+| `github_quota` | what is left of the hourly requests of the pool's GitHub login, which it shares with everything else that login does: `limit`, `left` and `reset_unix`, from the answers the pool gets anyway. GitHub counts in more than one window; this is the one with the least left. Absent before the first answer and from the body served without the token. Below a fifth `shuntman status` says it too |
 | `redacted` | `true` on the body served without the token; absent otherwise |
 
 `shuntman status` reads the same endpoint and prints it as text (see [CI went hosted](#ci-went-hosted)).
