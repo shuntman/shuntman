@@ -163,8 +163,8 @@ func formatStatus(s supervisor.Snapshot, goos string) string {
 		if p.Robosled != nil {
 			fmt.Fprintf(&b, "    robosled: %s\n", robosledLine(*p.Robosled))
 		}
-		if e := p.Elsewhere; e != nil && s.Docker {
-			fmt.Fprintf(&b, "    this machine is free; a job that was waiting %s ago needs %s (%s)\n", time.Duration(e.SeenS)*time.Second, clean(e.Arch), clean(e.Label))
+		if e := p.Elsewhere; e != nil {
+			fmt.Fprintf(&b, "    a job that was waiting %s ago needs %s (%s), which this machine does not serve\n", time.Duration(e.SeenS)*time.Second, clean(e.Arch), clean(e.Label))
 		}
 		for _, j := range p.Stuck {
 			fmt.Fprintf(&b, "    queued %s: %s %s\n", time.Duration(j.QueuedS)*time.Second, clean(j.Job), clean(j.RunURL))

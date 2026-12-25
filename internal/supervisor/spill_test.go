@@ -25,7 +25,7 @@ func TestOffer(t *testing.T) {
 	peers := func(name, arch string, age int64, free int) []peer {
 		return []peer{{machine: "BETA", arch: "arm64", epoch: now, free: 3}, {machine: name, arch: arch, epoch: now - age, free: free}}
 	}
-	const earlier, memory = "ALPHA comes before this machine in the order and has room", "robosled has no room for one now, and another machine has room"
+	const earlier, memory = "ALPHA comes before this machine in the order and has room", "robosled has no room for one more job now, and another machine has room"
 	for _, c := range []struct {
 		name  string
 		order order.Order

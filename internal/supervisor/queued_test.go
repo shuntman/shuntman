@@ -113,10 +113,11 @@ func TestQueuedJobWithNoFreeSlotIsNotReported(t *testing.T) {
 	}
 }
 
-// A free machine names the architecture that a queued job of the repository
+// The health names the architecture that a queued job of the repository
 // needs and this machine has not, with the age of that look, until the look is
-// stale; not a job for its own architecture, nor while it takes none itself.
-// Mutations: any label; a look that never ages; the note beside a reason.
+// stale; not a job for its own architecture. The age is the wall clock's: the
+// monotonic one stops while a Mac sleeps. Mutations: any label; a look that never
+// ages; one with a monotonic time.
 func TestQueuedJobForAnotherArchitectureIsShown(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
 	queued := func(labels ...string) {
@@ -134,12 +135,15 @@ func TestQueuedJobForAnotherArchitectureIsShown(t *testing.T) {
 	if e := seen(); e == nil || e.Label != "alpha-local-amd64" || e.Arch != "amd64" {
 		t.Fatalf("Elsewhere = %+v, want the amd64 job", e)
 	}
-	h.sup.SetAwake(false)
-	if p, _ := h.health(alphaRepo); p.Elsewhere != nil || p.NoNewJobs == "" {
-		t.Fatalf("asleep: %+v, want its own reason alone", p)
+	h.sup.mu.Lock()
+	pr := h.sup.projects[alphaRepo]
+	h.sup.mu.Unlock()
+	pr.mu.Lock()
+	at := pr.lookedAt
+	pr.mu.Unlock()
+	if at != at.Round(0) {
+		t.Fatalf("the look's time %v counts no sleep", at)
 	}
-	h.sup.SetAwake(true)
-	h.eventually("seen again", func() bool { return seen() != nil })
 	h.gh.edit(func() { h.gh.queuedErr = errors.New("github: server error") })
 	h.eventually("a stale look dropped", func() bool { return seen() == nil })
 	h.gh.edit(func() { h.gh.queuedErr = nil })

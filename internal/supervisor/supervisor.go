@@ -350,8 +350,8 @@ type ProjectHealth struct {
 	// Stuck is the jobs the queued-job watch reports (queued.go); absent
 	// when there are none.
 	Stuck []StuckJob `json:"stuck,omitempty"`
-	// Elsewhere is a queued job only a machine of another architecture can take,
-	// while this one is free; absent when none was seen lately.
+	// Elsewhere is a queued job only a machine of another architecture can take;
+	// absent when none was seen lately.
 	Elsewhere *ElsewhereJob `json:"waiting_elsewhere,omitempty"`
 	// Robosled is the entry's robosled gate (internal/admit); absent on the
 	// container class without robosled, and before the class is set up.
