@@ -84,9 +84,10 @@ code gives them nothing they lack. What the variable gives them is routing:
   hours) instead of falling back to the hosted label.
 - With the `local-label` input, a different target. A heartbeat routes jobs to whatever self-hosted
   runner serves that label, which may be another machine than the one you meant.
-- With `machines` in the marker, a delay. The pool reads these variables too, and a machine takes no
-  container job while one of its architecture earlier in the order reports free slots. A forged
-  heartbeat can hold the later machines back; it never makes one run anything.
+- A delay. The pool reads these variables and the machine order in `SHUNTMAN_ORDER`, and leaves
+  container jobs to another machine that reports free slots. A forged order, or a forged heartbeat for as
+  long as it is renewed (it counts for 150 seconds), can hold machines back; neither adds a machine or a
+  repository, nor makes a machine run anything.
 
 `route/heartbeat.sh`, the heartbeat for runners that are not this pool, runs unattended with a token:
 give it a fine-grained one limited to that one repository, with *Variables: read and write*, never
