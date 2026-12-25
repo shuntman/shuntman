@@ -657,6 +657,49 @@ func TestAnUnchangedAnswerIsAskedForConditionally(t *testing.T) {
 	}
 }
 
+// GitHub's ETag covers the body alone, and a 304 to a login has no Link: a full
+// list of repositories that goes on on a new page is still read to its end.
+// Mutation: the list asked for conditionally, whoever's Link is then used.
+func TestANewPageOfRepositoriesIsRead(t *testing.T) {
+	pages := 1
+	var srvURL string
+	c, _, srv := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		page := 1
+		if r.URL.Query().Get("page") == "2" {
+			page = 2
+		}
+		etag := fmt.Sprintf(`W/"body %d"`, page)
+		w.Header().Set("ETag", etag)
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if page < pages {
+			w.Header().Set("Link", `<`+srvURL+`/user/repos?page=2>; rel="next"`)
+		}
+		_, _ = fmt.Fprintf(w, `[{"full_name":"o/r%d"}]`, page)
+	})
+	srvURL = srv.URL
+	for _, pages = range []int{1, 2, 2, 1} {
+		if rs, err := c.ListPrivateOwnedRepos(context.Background()); err != nil || len(rs) != pages {
+			t.Fatalf("%d repositories, %v; GitHub has %d", len(rs), err, pages)
+		}
+	}
+}
+
+// One answer too many costs one kept answer, not all. Mutation: all.
+func TestAnswersKeptAreBounded(t *testing.T) {
+	c, _, srv := newClient(t, func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("ETag", `"x"`) })
+	for i := range maxAnswers + 5 {
+		if _, err := c.get(context.Background(), fmt.Sprintf("%s/%d", srv.URL, i), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(c.answers) != maxAnswers {
+		t.Fatalf("%d answers kept, want %d", len(c.answers), maxAnswers)
+	}
+}
+
 // GitHub counts an account's requests in more than one window: the one with the
 // least left is told, also from an error, until it resets. Mutations: the last
 // answer's window; one already reset; another resource's.
