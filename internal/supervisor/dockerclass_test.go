@@ -1325,8 +1325,54 @@ func TestRestartWakesOnlyParkedSurvivors(t *testing.T) {
 	h.docker.add(survivorB, labelled(survivorB, "alpha"))
 	h.start()
 	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	h.eventually("a wake", func() bool { return len(h.docker.execed()) > 0 })
 	if e := h.docker.execed(); !slices.Equal(e, []string{survivorA + " /opt/shuntman/park.sh --wake"}) {
 		t.Fatalf("execs %v, want the parked survivor's alone", e)
+	}
+}
+
+// A wake that fails is tried again until it succeeds or the runner ends, and
+// the runner is never removed: one woken before the restart has the label too,
+// and runs its job. Mutations: one try; no end at a success, or at the
+// runner's exit; removing the runner.
+func TestAParkedSurvivorIsWokenUntilItWorks(t *testing.T) {
+	const failing = "shuntman-uuuuuuuuuuuu"
+	h := newHarness(t, 3, 100, "alpha")
+	h.docker.execExit = map[string]int{survivorA: 1, survivorB: 1, failing: 1}
+	for _, name := range []string{survivorA, survivorB, failing} {
+		l := labelled(name, "alpha")
+		l[runner.LabelPark] = "1"
+		h.docker.add(name, l)
+	}
+	wakes := func(name string) (n int) {
+		for _, e := range h.docker.execed() {
+			if strings.HasPrefix(e, name+" ") {
+				n++
+			}
+		}
+		return n
+	}
+	h.start()
+	h.eventually("each tried again", func() bool { return wakes(survivorA) > 2 && wakes(survivorB) > 2 && wakes(failing) > 2 })
+
+	h.docker.mu.Lock()
+	h.docker.execExit[survivorA] = 0
+	h.docker.mu.Unlock()
+	h.docker.exit(survivorB)
+	h.eventually("one woken, one gone", func() bool {
+		return h.logged(`it runs without the memory budget" runner=`+survivorA) && !h.sup.survivorNames()[survivorB]
+	})
+	// A try of B's may be under way.
+	a, b, f := wakes(survivorA), wakes(survivorB)+1, wakes(failing)
+	h.eventually("the third still tried", func() bool { return wakes(failing) > f+3 })
+	if na, nb := wakes(survivorA), wakes(survivorB); na != a || nb > b {
+		t.Fatalf("%d tries after the wake and %d after the exit, want none", na-a, nb-b+1)
+	}
+	if !h.docker.has(survivorA) || !h.docker.has(failing) {
+		t.Fatal("a survivor was removed")
+	}
+	if l := h.linesWith("waking a parked runner of the previous run"); len(l) != 3 {
+		t.Fatalf("%d warnings, want one for each: %q", len(l), l)
 	}
 }
 

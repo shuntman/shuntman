@@ -37,11 +37,11 @@ var (
 	vetTimeout = 30 * time.Second
 )
 
-// A failed wake is retried every wakeRetry; past wakeGiveUp the runner is
+// A failed wake is retried every WakeRetry; past wakeGiveUp the runner is
 // stopped, so its hold closes and its job fails visibly. WakeTimeout bounds one
 // call.
 const (
-	wakeRetry, wakeGiveUp = 5 * time.Second, 2 * time.Minute
+	WakeRetry, wakeGiveUp = 5 * time.Second, 2 * time.Minute
 	WakeTimeout           = 10 * time.Second
 )
 
@@ -378,7 +378,7 @@ func (s *Scaler) park(name string, queued time.Time) {
 	})
 }
 
-// wake writes the runner's marker, retrying every wakeRetry until a call
+// wake writes the runner's marker, retrying every WakeRetry until a call
 // succeeds or the runner ends; past wakeGiveUp it stops the runner.
 func (s *Scaler) wake(ctx context.Context, name string) {
 	began := s.clock.Now()
@@ -396,13 +396,13 @@ func (s *Scaler) wake(ctx context.Context, name string) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-s.clock.After(wakeRetry):
+		case <-s.clock.After(WakeRetry):
 		}
 	}
 }
 
 // stop removes a parked runner's container or VM and releases it (its slot and
-// its hold), retrying every wakeRetry while the removal fails. The
+// its hold), retrying every WakeRetry while the removal fails. The
 // failure is logged as FailureLog says. At Abort the runner stays held: it may still run, and
 // the drain deals with the runners left.
 func (s *Scaler) stop(name, why string) {
@@ -423,7 +423,7 @@ func (s *Scaler) stop(name, why string) {
 		select {
 		case <-s.abort.Done():
 			return
-		case <-s.clock.After(wakeRetry):
+		case <-s.clock.After(WakeRetry):
 		}
 	}
 }

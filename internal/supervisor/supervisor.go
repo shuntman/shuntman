@@ -354,8 +354,8 @@ type ProjectHealth struct {
 	// repository, where every machine reads it. The health body without the token
 	// leaves it out.
 	OrderError string `json:"order_error,omitempty"`
-	// Elsewhere is a queued job only a machine of another architecture can take,
-	// while this one is free; absent when none was seen lately.
+	// Elsewhere is a queued job only a machine of another architecture can take;
+	// absent when none was seen lately.
 	Elsewhere *ElsewhereJob `json:"waiting_elsewhere,omitempty"`
 	// Robosled is the entry's robosled gate (internal/admit); absent on the
 	// container class without robosled, and before the class is set up.
@@ -613,7 +613,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	// first, so a second one kills it).
 	s.log.Info("pool starting", "pid", os.Getpid(), "machine", m.Name, "slots", m.Slots, "instance", instance, "runner", mount.Version, "probe", s.cfg.Probe)
 	s.prune(ctx)
-	if err := s.sweep(ctx); err != nil {
+	parked, err := s.sweep(ctx)
+	if err != nil {
 		return err
 	}
 	s.sweepVMs(ctx)
@@ -630,6 +631,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	exits := subscribeHook{Docker: s.deps.Docker, onSubscribe: s.requestReconcile}
 	start(func() { runner.WatchExits(life, exits, instance, s.exited) })
 	start(func() { s.watchdog(life) })
+	for _, name := range parked {
+		start(func() { s.wakeSurvivor(life, name) })
+	}
 	start(func() { s.watchQueued(life) })
 	start(func() { s.capacities(life) })
 	start(func() { s.releases(life, arch) })

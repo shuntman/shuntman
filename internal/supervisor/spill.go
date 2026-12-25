@@ -82,7 +82,7 @@ func offer(o order.Order, self, arch string, peers []peer, room, slots int, now 
 	case first != "":
 		return 0, first + " comes before this machine in the order and has room"
 	case n == 0:
-		return 0, "robosled has no room for one now, and another machine has room"
+		return 0, "robosled has no room for one more job now, and another machine has room"
 	}
 	return n, ""
 }

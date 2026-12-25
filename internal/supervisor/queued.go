@@ -133,7 +133,7 @@ func (s *Supervisor) checkQueued(ctx context.Context, pr *project) {
 				slog.String("run", j.RunURL), slog.String("job", j.Name), slog.Int("queued_s", queued))
 		}
 	}
-	pr.stuck, pr.warned, pr.elsewhere, pr.lookedAt = stuck, warned, elsewhere, now
+	pr.stuck, pr.warned, pr.elsewhere, pr.lookedAt = stuck, warned, elsewhere, now.Round(0)
 }
 
 // later is the later of a and b.

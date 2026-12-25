@@ -87,7 +87,7 @@ type project struct {
 	freeSince, lastQueuedCheck time.Time
 	stuck                      []StuckJob
 	elsewhere                  ElsewhereJob // as seen at lookedAt
-	lookedAt                   time.Time
+	lookedAt                   time.Time    // by the wall clock: the monotonic one stops in sleep
 	warned                     map[int64]bool
 
 	// privateAt is when GitHub last answered that the repository is private
@@ -1137,6 +1137,11 @@ func (pr *project) health() ProjectHealth {
 			h.Reason = fmt.Sprintf("%d runners in a row went away without starting a job: the image or the runner is broken; this clears on the next job or passed preflight", n)
 		}
 	}
+	// A look older than two polls, or from a clock set back, says nothing.
+	if elsewhere.Label != "" && !pr.docker && age >= 0 && age <= 2*queuedPoll {
+		elsewhere.SeenS = int(age / time.Second)
+		h.Elsewhere = &elsewhere
+	}
 	// With a failed image or preflight the runners go on with the older one.
 	if (h.Healthy && !h.NotInstalled) || h.Class == "image" || h.Class == "preflight" {
 		_, h.NoNewJobs = pr.sets[0].newJobs()
@@ -1144,11 +1149,6 @@ func (pr *project) health() ProjectHealth {
 			if n, _ := st.newJobs(); n > 0 && h.NoNewJobs != "" {
 				h.NoNewJobs += "; jobs tied to " + st.arch + " still come here"
 			}
-		}
-		// Said of a free machine only, and of a look no older than two polls.
-		if h.NoNewJobs == "" && elsewhere.Label != "" && !pr.docker && age <= 2*queuedPoll {
-			elsewhere.SeenS = int(age / time.Second)
-			h.Elsewhere = &elsewhere
 		}
 	}
 	return h
