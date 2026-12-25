@@ -1339,6 +1339,31 @@ func TestFreeWithRobosled(t *testing.T) {
 	h.eventually("no room", func() bool { return h.sup.Snapshot().Free == 0 })
 }
 
+// A robosled that refuses the pool's request, while its status still reads,
+// takes no room for the runners that run without it: neither the one its
+// refusal wakes, nor one started unparked after it. Mutation: counting only the
+// runners the gate holds.
+func TestFreeWithARobosledThatRefusesRequests(t *testing.T) {
+	h := newHarness(t, 3, 10, "alpha")
+	set := h.withRobosled(roomy)
+	h.start()
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	set(fmt.Sprintf(`{"mem":{"admits_mib":%d}}`, h.sup.memoryPerJob()>>20))
+	h.eventually("one job's room", func() bool { return h.sup.Snapshot().Free == 1 })
+	h.actions.Assign(alphaSet, 1)
+	h.robosled.next(t).end(64)
+	oneMoreBeside := func(n int) {
+		t.Helper()
+		h.eventually(fmt.Sprintf("room for one more beside %d", n), func() bool {
+			s := h.sup.Snapshot()
+			return s.InUse == n && s.Free == 1
+		})
+	}
+	oneMoreBeside(1)
+	h.actions.Assign(alphaSet, 1)
+	oneMoreBeside(2)
+}
+
 // A failed read keeps the last value for 60 s, then the standalone free
 // slots; the gate stays budgeted. Mutation: a failed read that latches it.
 func TestAdmitsReadFailureDoesNotLatch(t *testing.T) {
