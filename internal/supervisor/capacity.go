@@ -138,16 +138,13 @@ func (s *Supervisor) capacities(life context.Context) {
 }
 
 // newJobs is how many jobs pr would take beside those it has: the free slots
-// of its class, within the cap on jobs, and for the container class no more
-// than the gate lets it (offer, spill.go). A docker project whose base builds
+// of its class, within the cap on jobs, and no more than the gate lets it
+// (offer, spill.go); the docker class reads no other machine. A docker project whose base builds
 // takes none: no clone of it starts until the build ends. It takes the
 // supervisor's lock: never call it under pr.mu.
 func (pr *project) newJobs() int {
-	switch {
-	case pr.building.Load():
+	if pr.building.Load() {
 		return 0
-	case pr.docker:
-		return pr.slots.Free()
 	}
 	s, src, arch := pr.s, pr, ""
 	if pr.untied != nil {

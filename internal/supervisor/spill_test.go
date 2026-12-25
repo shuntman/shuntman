@@ -215,10 +215,20 @@ func TestTiedJobsWaitForNoOtherArchitecture(t *testing.T) {
 // A failed read holds nothing back.
 func TestSpillReadErrorFallsOpen(t *testing.T) {
 	h := spillHarness(t, 1000, "ALPHA")
-	h.gh.variables = func(string) (map[string]string, error) { return nil, errors.New("github: server error") }
+	var failing atomic.Bool
+	h.gh.variables = func(repo string) (map[string]string, error) {
+		if failing.Load() {
+			return nil, errors.New("github: server error")
+		}
+		return h.alphaHasRoom(repo)
+	}
 	h.start()
-	h.eventually("two reads", func() bool { return h.gh.reads(alphaRepo) >= 2 })
+	h.advertises(alphaSet, "0")
+	failing.Store(true)
+	h.eventually("no machine is remembered", func() bool { return len(h.sup.Snapshot().Machines) == 0 })
 	h.advertises(alphaSet, "2")
+	n0 := h.gh.reads(alphaRepo)
+	h.eventually("two more reads", func() bool { return h.gh.reads(alphaRepo) >= n0+2 })
 	if n := strings.Count(h.logs.String(), "reading the repository's variables failed"); n != 1 {
 		t.Fatalf("the failure was logged %d times, want once", n)
 	}
