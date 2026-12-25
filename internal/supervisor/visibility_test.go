@@ -147,21 +147,25 @@ func TestVisibilityFlipRemovesContainersAtOnce(t *testing.T) {
 }
 
 // A flip removes the project's survivors of the previous run too, and frees
-// their slots; the job counted as a survivor's is vetted like any other.
+// their slots; the job counted as a survivor's is vetted like any other. The tied jobs'
+// project, which saw nothing itself, leaves too. Mutation: leavePublic on its
+// own project alone.
 func TestVisibilityFlipRemovesTheProjectsSurvivors(t *testing.T) {
-	h := newHarness(t, 2, 1000, "alpha")
+	const tiedSurvivor = "shuntman-uuuuuuuuuuuu"
+	h := newHarness(t, 3, 1000, "alpha")
 	h.cfg.DiscoverEvery = 24 * time.Hour
 	h.cfg.Drain = 24 * time.Hour
 	h.docker.add(survivorA, labelled(survivorA, "alpha"))
+	h.docker.add(tiedSurvivor, labelled(tiedSurvivor, "alpha-local-arm64"))
 	h.docker.add(survivorB, labelled(survivorB, "beta")) // another project's
 	h.start()
 	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
 	h.gh.edit(func() { h.gh.repos[alphaRepo].private = false })
 	time.Sleep(120 * time.Millisecond) // the cached answer is stale
-	h.actions.IgnoreCapacity(alphaSet) // both slots are the survivors'
+	h.actions.IgnoreCapacity(alphaSet) // every slot is a survivor's
 	h.actions.Assign(alphaSet, 1)      // the survivor's job, or a fork's it could take
-	h.eventually("the survivor's container removed", func() bool { return !h.docker.has(survivorA) })
-	h.eventually("its slot freed", func() bool { return h.sup.Snapshot().InUse == 1 })
+	h.eventually("the survivors' containers removed", func() bool { return !h.docker.has(survivorA) && !h.docker.has(tiedSurvivor) })
+	h.eventually("their slots freed", func() bool { return h.sup.Snapshot().InUse == 1 })
 	if !h.docker.has(survivorB) {
 		t.Fatal("another project's survivor was removed")
 	}

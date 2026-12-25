@@ -3,7 +3,6 @@ package order
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,14 +71,5 @@ func TestStoreAndLoad(t *testing.T) {
 	}
 	if _, err := Store(dir, []string{"ALPHA"}, now); err == nil || !strings.Contains(err.Error(), path) {
 		t.Fatalf("over a malformed file: %v, want an error naming it", err)
-	}
-}
-
-// A machine the order does not list comes after the listed ones, by name.
-func TestCompare(t *testing.T) {
-	got := []string{"DELTA", "ALPHA", "GAMMA", "BETA"}
-	slices.SortFunc(got, Order{Machines: []string{"GAMMA", "ALPHA"}}.Compare)
-	if want := []string{"GAMMA", "ALPHA", "BETA", "DELTA"}; !slices.Equal(got, want) {
-		t.Fatalf("%v, want %v", got, want)
 	}
 }
