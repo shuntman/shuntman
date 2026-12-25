@@ -141,11 +141,12 @@ func (s *Supervisor) capacities(life context.Context) {
 // newJobs is how many jobs st would take beside those it has: the free slots
 // of its class, within the cap on jobs, and no more than the gate lets it
 // (offer, spill.go); the docker class reads no other machine. A docker project
-// whose base builds takes none: no clone of it starts until the build ends. It
-// takes the supervisor's lock: never call it under the project's mu.
-func (st *scaleSet) newJobs() int {
+// whose base builds takes none: no clone of it starts until the build ends. why
+// says why it is none, as offer does. It takes the supervisor's lock: never call
+// it under the project's mu.
+func (st *scaleSet) newJobs() (n int, why string) {
 	if st.building.Load() {
-		return 0
+		return 0, "its VM image is being built"
 	}
 	s := st.s
 	st.mu.Lock()
@@ -168,7 +169,8 @@ func (st *scaleSet) capacity() int {
 	if sc != nil {
 		own += len(sc.Held())
 	}
-	return min(st.newJobs()+own, st.slots.Cap())
+	n, _ := st.newJobs()
+	return min(n+own, st.slots.Cap())
 }
 
 // advertise has GitHub told st's capacity, 0 while the project drains or the

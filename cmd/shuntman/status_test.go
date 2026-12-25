@@ -59,6 +59,16 @@ func statusServices(status int, snap supervisor.Snapshot, asked *string) (servic
 	}}, body
 }
 
+// Mutation: "healthy" alone, which leaves an idle machine unexplained.
+func TestStatusSaysWhyNoNewJobIsTaken(t *testing.T) {
+	snap := statusFixture()
+	snap.Projects[0].NoNewJobs = "ALPHA\x1b comes first"
+	svc, _ := statusServices(http.StatusOK, snap, nil)
+	if _, stdout, _ := do(t, svc, "status"); !strings.Contains(stdout, "  example/DNA         healthy, takes no new job: ALPHA\\u001b comes first\n") {
+		t.Fatalf("stdout:\n%s", stdout)
+	}
+}
+
 func TestStatusPrintsProjects(t *testing.T) {
 	var asked string
 	svc, _ := statusServices(http.StatusOK, statusFixture(), &asked)

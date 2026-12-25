@@ -141,6 +141,9 @@ func formatStatus(s supervisor.Snapshot, goos string) string {
 	}
 	for _, p := range s.Projects {
 		state := "healthy"
+		if p.NoNewJobs != "" {
+			state += ", takes no new job: " + clean(p.NoNewJobs)
+		}
 		if p.NotInstalled {
 			state = "not installed (no limactl)"
 			if goos != "darwin" {

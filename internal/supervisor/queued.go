@@ -56,7 +56,7 @@ func (s *Supervisor) checkQueued(ctx context.Context, pr *project) {
 	clock := s.deps.Clock
 	now := clock.Now()
 	// A project that leaves its jobs to another machine takes none (newJobs).
-	free := pr.sets[0].newJobs() > 0
+	free, _ := pr.sets[0].newJobs()
 	ready := true
 	for _, sc := range pr.scalers() {
 		ready = ready && sc.Idle() == 0
@@ -67,7 +67,7 @@ func (s *Supervisor) checkQueued(ctx context.Context, pr *project) {
 		ready = ready && st.up && !pr.draining
 		labels = append(labels, st.labels...)
 	}
-	if !free || !ready {
+	if free == 0 || !ready {
 		pr.freeSince, pr.stuck, pr.warned = time.Time{}, nil, nil
 		pr.mu.Unlock()
 		return

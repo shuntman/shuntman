@@ -60,18 +60,31 @@ func (p peer) available(now int64) bool {
 //     for as long as one local command waits for memory.
 //
 // With arch, for the jobs tied to it, only that architecture's machines count.
-func offer(o order.Order, self, arch string, peers []peer, room, slots int, now int64) int {
-	n := slots
+// why says in words for the owner why it is none; it is empty otherwise.
+func offer(o order.Order, self, arch string, peers []peer, room, slots int, now int64) (n int, why string) {
+	if slots == 0 {
+		return 0, "no slot is free"
+	}
+	n = slots
+	first := ""
 	for _, p := range peers {
 		if p.machine == self || p.free == 0 || !p.available(now) || (arch != "" && p.arch != arch) {
 			continue
 		}
 		if len(o.Machines) > 0 && o.Compare(p.machine, self) < 0 {
-			return 0
+			if first == "" || o.Compare(p.machine, first) < 0 {
+				first = p.machine
+			}
 		}
 		n = min(slots, room)
 	}
-	return n
+	switch {
+	case first != "":
+		return 0, first + " comes first in the machine order and has room"
+	case n == 0:
+		return 0, "no memory for one here, and another machine has room"
+	}
+	return n, ""
 }
 
 // spill keeps pr.peers and pr.order current until pr ends: every spillEvery, and

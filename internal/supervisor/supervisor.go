@@ -317,7 +317,7 @@ type Snapshot struct {
 	// it out.
 	*Fleet
 	// Redacted is set on the body /healthz serves without the pool's token:
-	// each reason is cut to its Class, and images and stuck jobs are left out.
+	// each reason is cut to its Class, and images, stuck jobs and NoNewJobs are left out.
 	Redacted bool `json:"redacted,omitempty"`
 }
 
@@ -332,6 +332,10 @@ type ProjectHealth struct {
 	// setup, down, image, preflight, vm, runners. Empty while healthy.
 	Class   string `json:"class,omitempty"`
 	Healthy bool   `json:"healthy"`
+	// NoNewJobs is why a healthy project takes no new job now; absent when it
+	// takes one. It can name another machine: the health body without the token
+	// leaves it out.
+	NoNewJobs string `json:"no_new_jobs,omitempty"`
 	// DockerClass marks the repository's docker-class project
 	// (docs/docker-class.md), which no heartbeat advertises.
 	DockerClass bool `json:"docker_class,omitempty"`

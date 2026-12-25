@@ -18,13 +18,14 @@ const alphaTiedSet = "alpha-local-arm64-examplemac"
 
 // The gate's rules, one a row: BETA has 3 free slots and robosled memory for
 // one job, unless the row says otherwise. Each row reddens when its rule is
-// dropped from offer or available.
+// dropped from offer or available. An offer of none says why, and only that.
 func TestOffer(t *testing.T) {
 	const now = 1_000_000
 	first, last := order.Order{SetMS: 1, Machines: []string{"ALPHA", "BETA"}}, order.Order{SetMS: 1, Machines: []string{"BETA", "ALPHA"}}
 	peers := func(name, arch string, age int64, free int) []peer {
 		return []peer{{machine: "BETA", arch: "arm64", epoch: now, free: 3}, {machine: name, arch: arch, epoch: now - age, free: free}}
 	}
+	const earlier, memory = "ALPHA comes first in the machine order and has room", "no memory for one here, and another machine has room"
 	for _, c := range []struct {
 		name  string
 		order order.Order
@@ -32,29 +33,57 @@ func TestOffer(t *testing.T) {
 		peers []peer
 		room  int
 		want  int
+		why   string
 	}{
-		{"earlier_with_room", first, "", peers("ALPHA", "arm64", 0, 1), 1, 0},
-		{"earlier_of_the_other_architecture", first, "", peers("ALPHA", "amd64", 0, 1), 1, 0},
-		{"earlier_150_s_old", first, "", peers("ALPHA", "arm64", 150, 1), 1, 0},
-		{"earlier_151_s_old", first, "", peers("ALPHA", "arm64", 151, 1), 1, 3},
-		{"earlier_30_s_ahead", first, "", peers("ALPHA", "arm64", -30, 1), 1, 0},
-		{"earlier_31_s_ahead", first, "", peers("ALPHA", "arm64", -31, 1), 1, 3},
-		{"earlier_withdrawn", first, "", peers("ALPHA", "arm64", now, 1), 1, 3},
-		{"earlier_full", first, "", peers("ALPHA", "arm64", 0, 0), 1, 3},
-		{"later_with_room_and_room_for_one_here", last, "", peers("ALPHA", "arm64", 0, 1), 1, 1},
-		{"later_with_room_and_none_here", last, "", peers("ALPHA", "arm64", 0, 1), 0, 0},
-		{"no_order_and_room_for_one_here", order.Order{}, "", peers("ALPHA", "arm64", 0, 1), 1, 1},
-		{"no_order_and_none_here", order.Order{}, "", peers("ALPHA", "arm64", 0, 1), 0, 0},
-		{"cleared_order_and_room_here", order.Order{SetMS: 2}, "", peers("ALPHA", "arm64", 0, 1), 3, 3},
-		{"no_room_anywhere", last, "", peers("ALPHA", "arm64", 0, 0), 0, 3},
-		{"unlisted_come_after", first, "", peers("DELTA", "arm64", 0, 1), 3, 3},
-		{"unlisted_by_name", order.Order{SetMS: 1, Machines: []string{"GAMMA"}}, "", peers("ALPHA", "arm64", 0, 1), 1, 0},
-		{"tied_and_the_other_architecture", first, "arm64", peers("ALPHA", "amd64", 0, 1), 0, 3},
-		{"tied_and_its_own_architecture", first, "arm64", peers("ALPHA", "arm64", 0, 1), 1, 0},
+		{"two_earlier", order.Order{SetMS: 1, Machines: []string{"ALPHA", "DELTA", "BETA"}}, "", append(peers("DELTA", "arm64", 0, 1), peers("ALPHA", "arm64", 0, 1)...), 1, 0, earlier},
+		{"earlier_with_room", first, "", peers("ALPHA", "arm64", 0, 1), 1, 0, earlier},
+		{"earlier_of_the_other_architecture", first, "", peers("ALPHA", "amd64", 0, 1), 1, 0, earlier},
+		{"earlier_150_s_old", first, "", peers("ALPHA", "arm64", 150, 1), 1, 0, earlier},
+		{"earlier_151_s_old", first, "", peers("ALPHA", "arm64", 151, 1), 1, 3, ""},
+		{"earlier_30_s_ahead", first, "", peers("ALPHA", "arm64", -30, 1), 1, 0, earlier},
+		{"earlier_31_s_ahead", first, "", peers("ALPHA", "arm64", -31, 1), 1, 3, ""},
+		{"earlier_withdrawn", first, "", peers("ALPHA", "arm64", now, 1), 1, 3, ""},
+		{"earlier_full", first, "", peers("ALPHA", "arm64", 0, 0), 1, 3, ""},
+		{"later_with_room_and_room_for_one_here", last, "", peers("ALPHA", "arm64", 0, 1), 1, 1, ""},
+		{"later_with_room_and_none_here", last, "", peers("ALPHA", "arm64", 0, 1), 0, 0, memory},
+		{"no_order_and_room_for_one_here", order.Order{}, "", peers("ALPHA", "arm64", 0, 1), 1, 1, ""},
+		{"no_order_and_none_here", order.Order{}, "", peers("ALPHA", "arm64", 0, 1), 0, 0, memory},
+		{"cleared_order_and_room_here", order.Order{SetMS: 2}, "", peers("ALPHA", "arm64", 0, 1), 3, 3, ""},
+		{"no_room_anywhere", last, "", peers("ALPHA", "arm64", 0, 0), 0, 3, ""},
+		{"unlisted_come_after", first, "", peers("DELTA", "arm64", 0, 1), 3, 3, ""},
+		{"unlisted_by_name", order.Order{SetMS: 1, Machines: []string{"GAMMA"}}, "", peers("ALPHA", "arm64", 0, 1), 1, 0, earlier},
+		{"tied_and_the_other_architecture", first, "arm64", peers("ALPHA", "amd64", 0, 1), 0, 3, ""},
+		{"tied_and_its_own_architecture", first, "arm64", peers("ALPHA", "arm64", 0, 1), 1, 0, earlier},
 	} {
-		if got := offer(c.order, "BETA", c.arch, c.peers, c.room, 3, now); got != c.want {
-			t.Errorf("%s: %d new jobs, want %d", c.name, got, c.want)
+		if got, why := offer(c.order, "BETA", c.arch, c.peers, c.room, 3, now); got != c.want || why != c.why {
+			t.Errorf("%s: %d new jobs, %q; want %d, %q", c.name, got, why, c.want, c.why)
 		}
+	}
+	if got, why := offer(first, "BETA", "", peers("ALPHA", "arm64", 0, 1), 0, 0, now); got != 0 || why != "no slot is free" {
+		t.Errorf("no free slot: %d new jobs, %q", got, why)
+	}
+}
+
+// A healthy repository that leaves its jobs to another machine says so, and
+// that it still takes the jobs only it can run. A free machine says nothing.
+// Mutation: the reason of every scale set but the first.
+func TestHealthSaysWhyNoNewJobIsTaken(t *testing.T) {
+	h := spillHarness(t, 1000, "ALPHA", "EXAMPLEMAC")
+	var beat atomic.Value
+	beat.Store("0 2 0 arm64")
+	h.gh.variables = func(string) (map[string]string, error) {
+		return map[string]string{"SHUNTMAN_HB_ALPHA": strings.Replace(beat.Load().(string), "now", fmt.Sprint(h.clock.Now().Unix()), 1)}, nil
+	}
+	h.start()
+	const held = "ALPHA comes first in the machine order and has room"
+	for _, c := range []struct{ beat, want string }{
+		{"0 2 0 arm64", ""}, {"now 2 2 arm64", held}, {"now 2 2 amd64", held + "; jobs tied to arm64 still come here"}, {"now 2 0 arm64", ""},
+	} {
+		beat.Store(c.beat)
+		h.eventually(fmt.Sprintf("%s: %q", c.beat, c.want), func() bool {
+			p, _ := h.health(alphaRepo)
+			return p.Healthy && p.NoNewJobs == c.want
+		})
 	}
 }
 
