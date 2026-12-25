@@ -317,7 +317,8 @@ type Snapshot struct {
 	// it out.
 	*Fleet
 	// Redacted is set on the body /healthz serves without the pool's token:
-	// each reason is cut to its Class, and images, stuck jobs and NoNewJobs are left out.
+	// each reason is cut to its Class, and images, stuck jobs, NoNewJobs and
+	// Elsewhere are left out.
 	Redacted bool `json:"redacted,omitempty"`
 }
 
@@ -349,6 +350,9 @@ type ProjectHealth struct {
 	// Stuck is the jobs the queued-job watch reports (queued.go); absent
 	// when there are none.
 	Stuck []StuckJob `json:"stuck,omitempty"`
+	// Elsewhere is a queued job only a machine of another architecture can take,
+	// while this one is free; absent when none was seen lately.
+	Elsewhere *ElsewhereJob `json:"waiting_elsewhere,omitempty"`
 	// Robosled is the entry's robosled gate (internal/admit); absent on the
 	// container class without robosled, and before the class is set up.
 	Robosled *admit.Health `json:"robosled,omitempty"`
