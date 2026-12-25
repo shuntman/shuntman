@@ -59,7 +59,7 @@ func TestHealthzWithoutTheTokenIsRedacted(t *testing.T) {
 	snap := sample()
 	snap.Projects = append(snap.Projects, supervisor.ProjectHealth{Repo: "example/unserved", Reason: "invalid marker", Class: "setup", Unserved: true})
 	snap.Fleet = &supervisor.Fleet{Machines: []supervisor.MachineState{{Machine: "OTHERMAC"}}}
-	snap.Unwoken = []string{"SURVIVOR"}
+	snap.Unwoken = []supervisor.UnwokenRunner{{Runner: "SURVIVOR"}}
 	snap.Projects[0].NoNewJobs = "OTHERMAC comes first"
 	snap.Projects[0].OrderError = "SECRET_URL refused"
 	snap.Projects[0].Elsewhere = &supervisor.ElsewhereJob{Label: "SECRET_URL"}

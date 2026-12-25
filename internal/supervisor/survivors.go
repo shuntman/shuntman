@@ -32,6 +32,7 @@ type survivor struct {
 	held    bool   // a slot was taken for it
 	project string // its project label; empty for a runner of an older pool
 	parked  bool   // launched parked, and not woken by this pool yet
+	failed  bool   // a wake was tried and did not work
 }
 
 // sweep removes the containers a previous run of this instance left that are
@@ -76,12 +77,12 @@ func (s *Supervisor) wakeSurvivor(ctx context.Context, name string) {
 		call, cancel := context.WithTimeout(ctx, runner.WakeTimeout)
 		err := (runner.ContainerWaker{Docker: s.deps.Docker}).Wake(call, name)
 		cancel()
+		s.mu.Lock()
+		if e := s.survivors[name]; e != nil {
+			e.parked, e.failed = err != nil, err != nil
+		}
+		s.mu.Unlock()
 		if err == nil {
-			s.mu.Lock()
-			if e := s.survivors[name]; e != nil {
-				e.parked = false
-			}
-			s.mu.Unlock()
 			s.log.Info("woke a parked runner of the previous run; it runs without the memory budget", "runner", name)
 			return
 		}

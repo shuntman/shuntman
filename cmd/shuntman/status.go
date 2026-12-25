@@ -173,8 +173,12 @@ func formatStatus(s supervisor.Snapshot, goos string) string {
 			fmt.Fprintf(&b, "    queued %s: %s %s\n", time.Duration(j.QueuedS)*time.Second, clean(j.Job), clean(j.RunURL))
 		}
 	}
-	for _, name := range s.Unwoken {
-		fmt.Fprintf(&b, "runner %s of an earlier pool may still be parked: waking it has not worked yet and is tried again. If its job on GitHub has not begun its steps, cancel it there to end it\n", clean(name))
+	for _, u := range s.Unwoken {
+		of := ""
+		if u.Repo != "" {
+			of = " for " + clean(u.Repo)
+		}
+		fmt.Fprintf(&b, "runner %s%s, of an earlier pool, may still be parked: waking it failed and is tried again. To end it, cancel its job on GitHub, but only if no step after \"Set up runner\" has begun\n", clean(u.Runner), of)
 	}
 	if s.Redacted {
 		b.WriteString("reasons shown as classes only: the pool's health token could not be read; run shuntman status as the user the pool runs as\n")

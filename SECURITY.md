@@ -144,8 +144,8 @@ would need root inside the job container or a host firewall, and is out of scope
 What a job reads from `/healthz` is the redacted body: the pool's state, the repositories it serves,
 whether each is healthy, and a fixed class for why one is not (`setup`, `image`, `preflight`, …). The
 reasons themselves can quote another project's build or preflight output, so they, the image
-references, the names of stuck jobs, why a repository takes no new job, which can name another
-machine, and why a machine order is not known to be published go only to a request that carries the pool's health token.
+references, the names of stuck jobs, the runners of an earlier pool that could not be woken, why a
+repository takes no new job, which can name another machine, and why a machine order is not known to be published go only to a request that carries the pool's health token.
 The pool writes a new random token at each start to `health-<port>.token` (mode 0600) in
 `~/Library/Application Support/shuntman` on macOS and `~/.local/share/shuntman` on Linux,
 which `shuntman status` reads and no job can. On Linux, and under WSL2 with NAT networking, with rootful

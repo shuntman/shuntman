@@ -96,6 +96,7 @@ type fakeDocker struct {
 	// status a container's execs report.
 	execs    []string
 	execExit map[string]int
+	execHold chan struct{} // if set, every exec waits until it is closed
 }
 
 func (f *fakeDocker) ExecCreate(_ context.Context, id string, o client.ExecCreateOptions) (client.ExecCreateResult, error) {
@@ -105,7 +106,14 @@ func (f *fakeDocker) ExecCreate(_ context.Context, id string, o client.ExecCreat
 	return client.ExecCreateResult{ID: id}, nil
 }
 
-func (f *fakeDocker) ExecStart(context.Context, string, client.ExecStartOptions) (client.ExecStartResult, error) {
+func (f *fakeDocker) ExecStart(ctx context.Context, _ string, _ client.ExecStartOptions) (client.ExecStartResult, error) {
+	if f.execHold != nil {
+		select {
+		case <-f.execHold:
+		case <-ctx.Done():
+			return client.ExecStartResult{}, ctx.Err()
+		}
+	}
 	return client.ExecStartResult{}, nil
 }
 

@@ -313,10 +313,10 @@ type Snapshot struct {
 	// Jobs is the cap on jobs from the settings file.
 	Jobs     JobsHealth      `json:"jobs"`
 	Projects []ProjectHealth `json:"projects"`
-	// Unwoken is the runners an earlier pool launched parked that this one has
-	// not woken yet (survivors.go), by name; absent when there are none, and in
-	// the redacted body.
-	Unwoken []string `json:"unwoken,omitempty"`
+	// Unwoken is the runners an earlier pool launched parked that this one
+	// failed to wake so far (survivors.go), by name; absent when there are none,
+	// and in the redacted body.
+	Unwoken []UnwokenRunner `json:"unwoken,omitempty"`
 	// Fleet is the machine order and the machines; the redacted body leaves
 	// it out.
 	*Fleet
@@ -324,6 +324,13 @@ type Snapshot struct {
 	// each reason is cut to its Class, and images, stuck jobs, NoNewJobs and
 	// Elsewhere are left out, and OrderError too.
 	Redacted bool `json:"redacted,omitempty"`
+}
+
+// UnwokenRunner is a runner that may still be parked, and its repository while
+// the pool serves it.
+type UnwokenRunner struct {
+	Runner string `json:"runner"`
+	Repo   string `json:"repo,omitempty"`
 }
 
 // ProjectHealth is one project's state. Healthy means its listener runs on an
@@ -720,7 +727,7 @@ func (s *Supervisor) shutdown(life context.Context, stopLife context.CancelFunc)
 	select {
 	case <-done:
 		for _, name := range s.unwoken() {
-			s.log.Warn("stopping beside a runner of an earlier pool that is not woken; start the pool again, or cancel its job on GitHub if its steps have not begun", "runner", name)
+			s.log.Warn("stopping beside a runner of an earlier pool that is not woken; start the pool again, or cancel its job on GitHub if no step after 'Set up runner' has begun", "runner", name)
 		}
 		s.log.Info("drained")
 		return nil
@@ -1135,6 +1142,17 @@ func (s *Supervisor) Snapshot() Snapshot {
 	}
 	slots, vmSlots := s.slots, s.vmSlots
 	prs := s.projectList()
+	for _, name := range slices.Sorted(maps.Keys(s.survivors)) {
+		if e := s.survivors[name]; e.parked && e.failed {
+			u := UnwokenRunner{Runner: name}
+			for _, pr := range prs {
+				if pr.identity == e.project {
+					u.Repo = pr.repo
+				}
+			}
+			snap.Unwoken = append(snap.Unwoken, u)
+		}
+	}
 	var gone []ProjectHealth
 	for _, key := range slices.Sorted(maps.Keys(s.public)) {
 		if s.projects[key] == nil {
@@ -1163,7 +1181,6 @@ func (s *Supervisor) Snapshot() Snapshot {
 		snap.Projects = append(snap.Projects, pr.health())
 	}
 	snap.Projects = append(snap.Projects, gone...)
-	snap.Unwoken = s.unwoken()
 	snap.Fleet = fleet(prs, s.deps.Clock.Now().Unix())
 	return snap
 }
