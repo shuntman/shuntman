@@ -47,6 +47,13 @@ esac
 # 1. The JIT configuration, from stdin, before anything else, then the park
 # line. The hook is the read-only mount's park.sh, never the writable copy.
 unset shuntman_jit
+# The runner reads the variable's name without regard to case, so a spelling the
+# image sets could win over the pool's.
+shopt -s nocasematch
+for shuntman_name in ${!A@} ${!a@}; do
+	if [[ $shuntman_name == ACTIONS_RUNNER_INPUT_JITCONFIG ]]; then unset "$shuntman_name"; fi
+done
+shopt -u nocasematch
 hook=
 if [ "$mode" = job ]; then
 	IFS= read -r shuntman_jit || [ -n "${shuntman_jit:-}" ] || true
@@ -63,12 +70,14 @@ fi
 
 # 2. A writable runner root. cp -a keeps modes and symlinks; failing to keep
 # the owner is not an error for a non-root user. The root's own mode is copied
-# too, so make it writable for the owner again.
+# too, so make it writable for the owner again. The runner sets each line of a
+# .env in its root over its environment, so one the image left there goes first.
 if [ ! -d "$mount_dir" ]; then
 	echo "shuntman: runner tree $mount_dir not found" >&2
 	exit 2
 fi
 mkdir -p "$root_dir"
+rm -rf "$root_dir/.env"
 cp -a "$mount_dir"/. "$root_dir"/
 chmod u+w "$root_dir"
 

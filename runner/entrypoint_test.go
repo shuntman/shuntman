@@ -330,6 +330,34 @@ func TestEntrypointNeverStartsWithAnInheritedJitVariable(t *testing.T) {
 	r.onlyInTheVariable()
 }
 
+// The runner reads its input variables without regard to case, and it sets every
+// line of a .env beside it over its environment. So neither may survive from the
+// image. Mutations: unsetting only the name in capitals; keeping the old .env.
+func TestEntrypointDropsAConfigurationTheImageHolds(t *testing.T) {
+	r := newRig(t)
+	if err := os.MkdirAll(r.root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dotenv := filepath.Join(r.root, ".env")
+	r.write(dotenv, "ACTIONS_RUNNER_INPUT_JITCONFIG=old\n", 0o644)
+	cmd := r.cmd(jitSecret + "\n")
+	cmd.Env = append(cmd.Env, "actions_runner_input_jitconfig=old", "Actions_Runner_Input_JitConfig=old", "ACTIONS_RUNNER_INPUT_OTHER=kept", "STUB_EXIT_NOW=0")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	r.onlyInTheVariable()
+	env := r.read("env")
+	if n := strings.Count(strings.ToUpper(env), "ACTIONS_RUNNER_INPUT_JITCONFIG="); n != 1 {
+		t.Errorf("the runner gets %d spellings of the variable, want 1:\n%s", n, env)
+	}
+	if !strings.Contains(env, "ACTIONS_RUNNER_INPUT_OTHER=kept\n") {
+		t.Error("another variable of the image is gone")
+	}
+	if _, err := os.Stat(dotenv); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the image's .env is still beside the runner (stat: %v)", err)
+	}
+}
+
 func TestEntrypointRootIsACopyNotASymlink(t *testing.T) {
 	r := newRig(t)
 	cmd := r.cmd(jitSecret + "\n")
