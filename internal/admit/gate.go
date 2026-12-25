@@ -208,7 +208,7 @@ func (g *Gate) Bind(ctx context.Context, runner string, queued time.Time) bool {
 		case !passing(err):
 			g.latch(ReasonStart, err)
 		case ctx.Err() == nil:
-			g.unbudgeted(runner, ReasonStart, slog.String("error", err.Error()))
+			g.unbudgeted(ctx, runner, ReasonStart, slog.String("error", err.Error()))
 		}
 		return ctx.Err() == nil
 	}
@@ -233,10 +233,10 @@ func (g *Gate) Bind(ctx context.Context, runner string, queued time.Time) bool {
 			}
 			admitted, ended, noGrant = nil, p.Done(), g.after(noGrantGrace)
 		case status := <-ended:
-			return g.endedFirst(runner, status)
+			return g.endedFirst(ctx, runner, status)
 		case <-noGrant:
 			g.abandon(p)
-			g.unbudgeted(runner, "no grant")
+			g.unbudgeted(ctx, runner, "no grant")
 			return true
 		case <-ctx.Done():
 			g.abandon(p)
@@ -289,21 +289,25 @@ func (g *Gate) admitted(ctx context.Context, runner string, p Proc, grant Grant)
 // endedFirst handles a request whose child ended before it was admitted. A
 // usage exit latches the gate; any other status (75: the owner cancelled the
 // ticket) wakes this runner without the budget. Either way it is woken.
-func (g *Gate) endedFirst(runner string, status int) bool {
+func (g *Gate) endedFirst(ctx context.Context, runner string, status int) bool {
 	if status == exitUsage {
 		g.latch(ReasonTooOld, fmt.Errorf("robosled exited %d: it refused the pool's request", status))
 		return true
 	}
-	g.unbudgeted(runner, fmt.Sprintf("exit %d", status))
+	g.unbudgeted(ctx, runner, fmt.Sprintf("exit %d", status))
 	return true
 }
 
-// unbudgeted records a runner woken without the budget, and why.
-func (g *Gate) unbudgeted(runner, reason string, more ...any) {
+// unbudgeted records a runner woken without the budget, and why, unless ctx
+// ended first: then its Unbind may have run, and nothing would remove it.
+func (g *Gate) unbudgeted(ctx context.Context, runner, reason string, more ...any) {
 	g.log.Warn("the robosled request was not admitted; waking the runner without the budget",
 		append([]any{slog.String("runner", runner), slog.String("reason", reason)}, more...)...)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	g.held[runner] = &held{unbudgeted: reason}
 	g.lastUnbg = reason
 }
