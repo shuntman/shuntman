@@ -170,3 +170,31 @@ func TestCapacityChangeWaitsOutARetryAfter(t *testing.T) {
 		t.Fatalf("%d polls within the Retry-After, want none but its own", got)
 	}
 }
+
+// With no slot free the reason names the class's own slots, and the cap on jobs
+// where it can be the cause: status's header counts container slots alone.
+// Mutations: the container's words for a docker VM; the cap left out.
+func TestHealthSaysWhichSlotsAreFull(t *testing.T) {
+	for _, limit := range []int{0, 1} {
+		h := newHarness(t, 2, 1000, "alpha")
+		h.withDocker("alpha")
+		h.settings = &fakeSettings{max: limit, vms: 1}
+		h.start()
+		h.eventually("both classes healthy", func() bool {
+			ps := h.sup.Snapshot().Projects
+			return len(ps) == 2 && ps[0].Healthy && ps[1].Healthy
+		})
+		if !h.sup.vmSlots.TryAcquire() {
+			t.Fatal("no VM slot")
+		}
+		container, docker := "", "no docker VM slot is free"
+		if limit > 0 {
+			const shared = " (docker VMs and containers share the cap on jobs)"
+			container, docker = "no slot is free"+shared, docker+shared
+		}
+		if ps := h.sup.Snapshot().Projects; ps[0].NoNewJobs != container || ps[1].NoNewJobs != docker {
+			t.Errorf("at most %d jobs: %q and %q, want %q and %q", limit, ps[0].NoNewJobs, ps[1].NoNewJobs, container, docker)
+		}
+		h.sup.vmSlots.Release()
+	}
+}

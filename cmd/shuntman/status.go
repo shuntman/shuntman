@@ -141,9 +141,6 @@ func formatStatus(s supervisor.Snapshot, goos string) string {
 	}
 	for _, p := range s.Projects {
 		state := "healthy"
-		if p.NoNewJobs != "" {
-			state += ", takes no new job: " + clean(p.NoNewJobs)
-		}
 		if p.NotInstalled {
 			state = "not installed (no limactl)"
 			if goos != "darwin" {
@@ -152,13 +149,22 @@ func formatStatus(s supervisor.Snapshot, goos string) string {
 		}
 		if !p.Healthy {
 			state = "unhealthy: " + clean(p.Reason)
+			if p.Class == "arch" {
+				state = "not served here: " + clean(p.Reason)
+			}
+		}
+		switch {
+		case p.Healthy && !p.DockerClass && !s.Docker:
+			state += ", but no job starts while Docker is down"
+		case p.NoNewJobs != "":
+			state += ", takes no new job: " + clean(p.NoNewJobs)
 		}
 		fmt.Fprintf(&b, "  %-*s  %s\n", width, name(p), state)
 		if p.Robosled != nil {
 			fmt.Fprintf(&b, "    robosled: %s\n", robosledLine(*p.Robosled))
 		}
 		if p.OrderError != "" {
-			fmt.Fprintf(&b, "    machine order not published, so no machine follows it here: %s\n", clean(p.OrderError))
+			fmt.Fprintf(&b, "    %s\n", clean(p.OrderError))
 		}
 		for _, j := range p.Stuck {
 			fmt.Fprintf(&b, "    queued %s: %s %s\n", time.Duration(j.QueuedS)*time.Second, clean(j.Job), clean(j.RunURL))

@@ -302,12 +302,13 @@ type Execer interface {
 
 // ContainerWaker wakes a parked runner container: it runs park.sh --wake from
 // the read-only mount in it, as the container's user, detached, so no output
-// is read, and then reads the exit status alone.
+// is read, and then reads the exit status alone. The exec takes HOME, where the
+// marker goes, from the container's own environment (StartRunner).
 type ContainerWaker struct{ Docker Execer }
 
 // Wake implements Waker.
 func (w ContainerWaker) Wake(ctx context.Context, name string) error {
-	ex, err := w.Docker.ExecCreate(ctx, name, client.ExecCreateOptions{Cmd: []string{parkHook, "--wake"}, Env: []string{"HOME=" + homeDir}})
+	ex, err := w.Docker.ExecCreate(ctx, name, client.ExecCreateOptions{Cmd: []string{parkHook, "--wake"}})
 	if err != nil {
 		return err
 	}

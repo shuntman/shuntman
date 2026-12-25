@@ -191,6 +191,8 @@ type Scaler struct {
 	draining bool
 	// parked ends each parked runner's context, by name.
 	parked map[string]context.CancelFunc
+	// waiting holds the runners launched parked that Bind has not let go yet.
+	waiting map[string]bool
 	// reapFailures is each idle runner's failing reaps, by name and step.
 	reapFailures map[string]map[string]FailureLog
 	// noJob counts the runners in a row that went away without ever
@@ -228,6 +230,7 @@ func NewScaler(cfg ScalerConfig) *Scaler {
 		names:      newName,
 		runners:    map[string]runnerState{},
 		parked:     map[string]context.CancelFunc{},
+		waiting:    map[string]bool{},
 
 		reapFailures: map[string]map[string]FailureLog{},
 	}
@@ -287,7 +290,7 @@ func (s *Scaler) Desired(ctx context.Context, count int, queued ...time.Time) in
 	// need is fixed up front, so a runner that dies while it starts is not
 	// replaced within the same call.
 	for i := range max(need, 0) {
-		name, ok := s.reserve(ctx, count)
+		name, ok := s.reserve(ctx, count, park)
 		if !ok || !s.launch(ctx, name, park) {
 			break
 		}
@@ -322,8 +325,8 @@ func (s *Scaler) vetted(ctx context.Context) bool {
 }
 
 // reserve names a new runner, takes a slot for it and records it starting,
-// if the scale set is below its target.
-func (s *Scaler) reserve(ctx context.Context, count int) (string, bool) {
+// if the scale set is below its target; with park it waits for robosled too.
+func (s *Scaler) reserve(ctx context.Context, count int, park bool) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ctx.Err() != nil {
@@ -344,6 +347,9 @@ func (s *Scaler) reserve(ctx context.Context, count int) (string, bool) {
 		return "", false
 	}
 	s.runners[name] = stateStarting
+	if park {
+		s.waiting[name] = true
+	}
 	return name, true
 }
 
@@ -362,6 +368,9 @@ func (s *Scaler) park(name string, queued time.Time) {
 		defer cancel()
 		switch {
 		case s.admit.Bind(ctx, name, queued):
+			s.mu.Lock()
+			delete(s.waiting, name)
+			s.mu.Unlock()
 			s.wake(ctx, name)
 		case ctx.Err() == nil:
 			s.stop(name, "robosled did not admit the parked runner in time; stopping it")
@@ -428,7 +437,8 @@ func (s *Scaler) holds(name string) bool {
 }
 
 // launch mints the runner's JIT configuration and starts its container,
-// parked if park, within launchTimeout. A runner Vet refuses is released without a mint. On
+// parked if park, within launchTimeout. A runner Vet refuses is released without a mint,
+// and Desired parks no runner whose launch failed. On
 // failure it unregisters the runner if its configuration was minted, then
 // releases its slot through Exited. A Drain that lands while the configuration
 // is minted is honoured the same way: the runner is unregistered and released
@@ -687,6 +697,7 @@ func (s *Scaler) release(name string, failedStart bool) {
 		s.noJob++
 	}
 	delete(s.runners, name)
+	delete(s.waiting, name)
 	delete(s.reapFailures, name)
 	if cancel, ok := s.parked[name]; ok {
 		cancel()
@@ -776,6 +787,20 @@ func (s *Scaler) Held() []HeldRunner {
 	}
 	slices.SortFunc(out, func(a, b HeldRunner) int { return strings.Compare(a.Name, b.Name) })
 	return out
+}
+
+// Settled counts the runners that are started and do not wait for robosled:
+// admitted, or running without its budget, whatever the reason.
+func (s *Scaler) Settled() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for name, st := range s.runners {
+		if st != stateStarting && !s.waiting[name] {
+			n++
+		}
+	}
+	return n
 }
 
 // BusyCount is the number of this scale set's runners running a job.

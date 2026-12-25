@@ -545,7 +545,8 @@ grep 'skipping repository' ~/Library/Logs/shuntman/shuntman.log | tail
   **`the visibility re-check failed`**: a GitHub call failed; the next pass tries again, and an
   `invalid marker` stays in the status until then.
 - **`not served here: the marker's arch lists arm64`** (`grep 'not served here'`): the marker's
-  `"arch"` does not list this machine's architecture, so the machine leaves the repository to the others. It is logged once per
+  `"arch"` does not list this machine's architecture, so the machine leaves the repository to the others. `shuntman status`
+  says `not served here:` with both architectures. It is logged once per
   run, and a change of the marker takes effect at the next pass.
 - **Committed a moment ago.** Wait for the next pass, or restart the pool when no job is running:
   `launchctl kickstart -k gui/$(id -u)/io.github.shuntman`.
@@ -560,7 +561,8 @@ tail -f ~/Library/Logs/shuntman/shuntman.log
 `/healthz` answers 200 while Docker answers and `gh` gives the pool a token, and 503 otherwise,
 with the same JSON body. It answers from the moment the pool binds its address, also while it waits
 for a token. A request without the pool's health token gets the redacted body, which a job can read
-too (see below): `"redacted": true`, each `reason` cut to its `class`, and no `image` or `stuck`.
+too (see below): `"redacted": true`, each `reason` cut to its `class`, and no `image`, `stuck`,
+`no_new_jobs` or `order_error`, nor a repository listed only for its marker.
 `shuntman status` sends the token; with `curl`, send it yourself:
 
 ```sh
@@ -580,7 +582,7 @@ The fields:
 | `starting` | `true` until the pool has read Docker and prepared the runner image: `machine`, the slots and `docker` are not known before; absent otherwise |
 | `probe` | whether this is a probe run |
 | `jobs` | the cap on jobs: `max` (0: none) and `error`, `config` while the settings file is invalid, absent otherwise (see [Limiting concurrent jobs](#limiting-concurrent-jobs)) |
-| `projects` | one entry per project: `repo`, `identity`, `image`, `healthy`, a `reason` and its `class` (`starting`, `draining`, `setup`, `down`, `image`, `preflight`, `vm` or `runners`) when not healthy, `docker_class` on [the docker class](#the-docker-class)'s entry and `not_installed` on such an entry on a Mac without Lima (healthy: it takes no docker jobs), `no_new_jobs`, why a healthy project takes no new job on this machine, absent when it takes one and from the body served without the token, `order_error`, why the machine order set on this machine could not be published for the repository, absent likewise, `stuck` when a job is queued that GitHub does not offer the pool (see [A job stays queued on a free pool](#a-job-stays-queued-on-a-free-pool)), and `robosled` on an entry with a robosled gate once the class is set up (see [robosled](#robosled)): its `state` (`idle`, `parked`, `held`, or `unbudgeted` while the budget is off, with the `reason`; the `reason` is `hold-lost` while a held runner's hold has ended before the runner), `parked` and `held` (runners parked for robosled and runners admitted), and `unbudgeted` and `last_unbudgeted` (the runners running without the budget and the last reason) |
+| `projects` | one entry per project: `repo`, `identity`, `image`, `healthy`, a `reason` and its `class` (`starting`, `draining`, `setup`, `down`, `image`, `preflight`, `vm`, `runners`, or `arch`, which is no fault: the marker's `"arch"` leaves this machine out) when not healthy, `docker_class` on [the docker class](#the-docker-class)'s entry and `not_installed` on such an entry on a Mac without Lima (healthy: it takes no docker jobs), `no_new_jobs`, why a project that is up takes no new job on this machine, absent when it takes one and from the body served without the token, `order_error`, why the machine order set on this machine is not known to be published for the repository, absent likewise, `stuck` when a job is queued that GitHub does not offer the pool (see [A job stays queued on a free pool](#a-job-stays-queued-on-a-free-pool)), and `robosled` on an entry with a robosled gate once the class is set up (see [robosled](#robosled)): its `state` (`idle`, `parked`, `held`, or `unbudgeted` while the budget is off, with the `reason`; the `reason` is `hold-lost` while a held runner's hold has ended before the runner), `parked` and `held` (runners parked for robosled and runners admitted), and `unbudgeted` and `last_unbudgeted` (the runners running without the budget and the last reason) |
 | `order` | the latest machine order this pool has seen, `set_ms` (Unix milliseconds) and `machines`; `null` when none was ever set |
 | `machines` | every machine with a heartbeat in a served repository, this one included, in that order: `machine`, `arch`, `available`, `free` slots and `seen_unix`, the heartbeat's time |
 | `redacted` | `true` on the body served without the token; absent otherwise |

@@ -25,7 +25,7 @@ func TestOffer(t *testing.T) {
 	peers := func(name, arch string, age int64, free int) []peer {
 		return []peer{{machine: "BETA", arch: "arm64", epoch: now, free: 3}, {machine: name, arch: arch, epoch: now - age, free: free}}
 	}
-	const earlier, memory = "ALPHA comes first in the machine order and has room", "no memory for one here, and another machine has room"
+	const earlier, memory = "ALPHA comes before this machine in the order and has room", "robosled has no room for one now, and another machine has room"
 	for _, c := range []struct {
 		name  string
 		order order.Order
@@ -59,13 +59,11 @@ func TestOffer(t *testing.T) {
 			t.Errorf("%s: %d new jobs, %q; want %d, %q", c.name, got, why, c.want, c.why)
 		}
 	}
-	if got, why := offer(first, "BETA", "", peers("ALPHA", "arm64", 0, 1), 0, 0, now); got != 0 || why != "no slot is free" {
-		t.Errorf("no free slot: %d new jobs, %q", got, why)
-	}
 }
 
 // A healthy repository that leaves its jobs to another machine says so, and
 // that it still takes the jobs only it can run. A free machine says nothing.
+// A failed image build, with the runners on the older image, hides neither.
 // Mutation: the reason of every scale set but the first.
 func TestHealthSaysWhyNoNewJobIsTaken(t *testing.T) {
 	h := spillHarness(t, 1000, "ALPHA", "EXAMPLEMAC")
@@ -75,7 +73,7 @@ func TestHealthSaysWhyNoNewJobIsTaken(t *testing.T) {
 		return map[string]string{"SHUNTMAN_HB_ALPHA": strings.Replace(beat.Load().(string), "now", fmt.Sprint(h.clock.Now().Unix()), 1)}, nil
 	}
 	h.start()
-	const held = "ALPHA comes first in the machine order and has room"
+	const held = "ALPHA comes before this machine in the order and has room"
 	for _, c := range []struct{ beat, want string }{
 		{"0 2 0 arm64", ""}, {"now 2 2 arm64", held}, {"now 2 2 amd64", held + "; jobs tied to arm64 still come here"}, {"now 2 0 arm64", ""},
 	} {
@@ -85,6 +83,17 @@ func TestHealthSaysWhyNoNewJobIsTaken(t *testing.T) {
 			return p.Healthy && p.NoNewJobs == c.want
 		})
 	}
+	beat.Store("now 2 2 arm64")
+	h.sup.mu.Lock()
+	pr := h.sup.projects[alphaRepo]
+	h.sup.mu.Unlock()
+	h.eventually("the image's fault and the order", func() bool {
+		pr.mu.Lock()
+		pr.imgErr = "boom" // the next discovery pass clears it
+		pr.mu.Unlock()
+		p, _ := h.health(alphaRepo)
+		return p.Class == "image" && p.NoNewJobs == held
+	})
 }
 
 // spillHarness serves alpha on EXAMPLEMAC with two slots; machines, if any, is
@@ -288,15 +297,38 @@ func TestSpillFollowsAnOrderOnceItIsOut(t *testing.T) {
 	if c := h.actions.Capacity(alphaSet); c != "2" {
 		t.Fatalf("advertises %s by an order no other machine has, want 2", c)
 	}
-	if p, _ := h.health(alphaRepo); !p.Healthy || p.OrderError != "github: server error" {
+	if p, _ := h.health(alphaRepo); !p.Healthy || p.OrderError != "publishing the machine order set here failed, and no machine follows it until it is out: github: server error" {
 		t.Fatalf("health %+v, want healthy with the reason", p)
 	}
-	if l := h.linesWith("publishing the machine order failed"); len(l) != 1 {
+	if l := h.linesWith("the machine order set here is not known to be published"); len(l) != 1 {
 		t.Fatalf("%d warnings for %d attempts, want 1", len(l), len(h.gh.sets()))
 	}
 	h.gh.edit(func() { h.gh.setErr = nil })
 	h.advertises(alphaSet, "0")
 	h.eventually("no reason left", func() bool { p, _ := h.health(alphaRepo); return p.OrderError == "" })
+}
+
+const unread = "the repository's variables cannot be read, so the machine order set here can be neither checked nor published there: github: server error"
+
+// After a restart the order may long be out while the first read fails: the
+// health claims no more than that. Mutation: calling it unpublished.
+func TestSpillDoesNotCallAPublishedOrderUnpublished(t *testing.T) {
+	h := spillHarness(t, 1000)
+	out := h.setOrder("ALPHA", "EXAMPLEMAC")
+	var works atomic.Bool
+	h.gh.variables = func(string) (map[string]string, error) {
+		if !works.Load() {
+			return nil, errors.New("github: server error")
+		}
+		return map[string]string{order.VarName: out.Var()}, nil
+	}
+	h.start()
+	h.eventually("only the failed read is said", func() bool { p, _ := h.health(alphaRepo); return p.OrderError == unread })
+	works.Store(true)
+	h.eventually("nothing left to say", func() bool { p, _ := h.health(alphaRepo); return p.OrderError == "" })
+	if s := h.gh.sets(); len(s) != 0 {
+		t.Fatalf("published again: %q", s)
+	}
 }
 
 // A failed read holds nothing back, and waits for the next minute. Mutation:
@@ -315,9 +347,15 @@ func TestSpillReadErrorFallsOpen(t *testing.T) {
 	failing.Store(true)
 	h.eventually("no machine is remembered", func() bool { return len(h.sup.Snapshot().Machines) == 0 })
 	h.advertises(alphaSet, "2")
+	if p, _ := h.health(alphaRepo); p.OrderError != "" {
+		t.Fatalf("the published order is in doubt: %q", p.OrderError)
+	}
 	h.setOrder("ALPHA", "EXAMPLEMAC")
 	n0, began := h.gh.reads(alphaRepo), h.clock.Now()
-	h.eventually("the new order is not out", func() bool { p, _ := h.health(alphaRepo); return p.OrderError == "github: server error" })
+	h.eventually("the new order is not out", func() bool { p, _ := h.health(alphaRepo); return p.OrderError == unread })
+	if l := h.linesWith("the machine order set here is not known to be published"); len(l) != 1 {
+		t.Fatalf("%d warnings of the order, want 1", len(l))
+	}
 	h.eventually("six more reads", func() bool { return h.gh.reads(alphaRepo) >= n0+6 })
 	if took := h.clock.Now().Sub(began); took < 4*spillEvery {
 		t.Fatalf("six reads in %v, want one a minute beside the new order's", took)

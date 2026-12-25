@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"math"
 	"strings"
 	"time"
 
@@ -77,11 +78,11 @@ func (s *Supervisor) accounted() int {
 	}
 	s.mu.Unlock()
 	for _, pr := range prs {
-		pr.mu.Lock()
-		gate := pr.gate
-		pr.mu.Unlock()
-		if gate != nil && !pr.docker {
-			n += gate.Health().Held
+		if pr.docker {
+			continue
+		}
+		for _, sc := range pr.scalers() {
+			n += sc.Settled()
 		}
 	}
 	return n
@@ -92,14 +93,19 @@ func (s *Supervisor) accounted() int {
 // fresh, less the runners started that it does not know of yet. Without one it
 // is the free slots, as on a Mac without robosled.
 func (s *Supervisor) free(slots *runner.Slots) int {
-	n, per := slots.Free(), s.memoryPerJob()>>20
+	return min(slots.Free(), s.room(slots))
+}
+
+// room is free's limit by robosled, no limit without a fresh reading.
+func (s *Supervisor) room(slots *runner.Slots) int {
+	per := s.memoryPerJob() >> 20
 	s.mu.Lock()
 	mib, at, counts := s.admitsMiB, s.admitsAt, s.admitsCounts
 	s.mu.Unlock()
 	if !at.IsZero() && s.deps.Clock.Now().Sub(at) < admitsFresh && per > 0 {
-		n = min(n, max(int(mib/per)-max(slots.InUse()-counts, 0), 0))
+		return max(int(mib/per)-max(slots.InUse()-counts, 0), 0)
 	}
-	return n
+	return math.MaxInt
 }
 
 // Wake receives once the free container slots (free) have crossed 0, either
@@ -151,11 +157,23 @@ func (st *scaleSet) newJobs() (n int, why string) {
 	if st.building.Load() {
 		return 0, "its VM image is being built"
 	}
-	s := st.s
+	s, free := st.s, st.slots.Free()
+	if free == 0 {
+		why = "no slot is free"
+		if st.docker {
+			why = "no docker VM slot is free"
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.jobsMax > 0 {
+			why += " (docker VMs and containers share the cap on jobs)"
+		}
+		return 0, why
+	}
 	st.mu.Lock()
 	peers, o := st.peers, st.order
 	st.mu.Unlock()
-	return offer(o, strings.ToUpper(s.machine.Name), st.arch, peers, s.free(st.slots), st.slots.Free(), s.deps.Clock.Now().Unix())
+	return offer(o, strings.ToUpper(s.machine.Name), st.arch, peers, min(free, s.room(st.slots)), free, s.deps.Clock.Now().Unix())
 }
 
 // capacity is the slots st could use now: newJobs, plus its runners and

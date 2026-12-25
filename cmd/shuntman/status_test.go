@@ -72,10 +72,27 @@ func TestStatusSaysWhyNoNewJobIsTaken(t *testing.T) {
 // Mutation: leaving the order that nobody follows to the log.
 func TestStatusSaysThatTheOrderIsNotPublished(t *testing.T) {
 	snap := statusFixture()
-	snap.Projects[0].OrderError = "HTTP 403\n"
+	snap.Projects[0].OrderError = "publishing it failed: HTTP 403\n"
 	svc, _ := statusServices(http.StatusOK, snap, nil)
-	const want = "  example/DNA         healthy\n    machine order not published, so no machine follows it here: HTTP 403\\u000a\n"
+	const want = "  example/DNA         healthy\n    publishing it failed: HTTP 403\\u000a\n"
 	if _, stdout, _ := do(t, svc, "status"); !strings.Contains(stdout, want) {
+		t.Fatalf("stdout:\n%s\nwant:\n%s", stdout, want)
+	}
+}
+
+// Each line is true beside the header. Mutations: a bare "healthy" while Docker is
+// down; "unhealthy" for a repository that is not for this machine.
+func TestStatusOfAnIdleMachine(t *testing.T) {
+	snap := statusFixture()
+	snap.Docker = false
+	snap.Projects = []supervisor.ProjectHealth{
+		{Repo: "example/a", Healthy: true},
+		{Repo: "example/b", Class: "arch", Reason: "its marker lists arm64, and this machine is amd64"},
+	}
+	svc, _ := statusServices(http.StatusServiceUnavailable, snap, nil)
+	const want = "  example/a  healthy, but no job starts while Docker is down\n" +
+		"  example/b  not served here: its marker lists arm64, and this machine is amd64\n"
+	if _, stdout, _ := do(t, svc, "status"); !strings.HasSuffix(stdout, want) {
 		t.Fatalf("stdout:\n%s\nwant:\n%s", stdout, want)
 	}
 }
