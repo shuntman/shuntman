@@ -48,6 +48,7 @@ func TestOffer(t *testing.T) {
 		{"cleared_order_and_room_here", order.Order{SetMS: 2}, "", peers("ALPHA", "arm64", 0, 1), 3, 3},
 		{"no_room_anywhere", last, "", peers("ALPHA", "arm64", 0, 0), 0, 3},
 		{"unlisted_come_after", first, "", peers("DELTA", "arm64", 0, 1), 3, 3},
+		{"unlisted_by_name", order.Order{SetMS: 1, Machines: []string{"GAMMA"}}, "", peers("ALPHA", "arm64", 0, 1), 1, 0},
 		{"tied_and_the_other_architecture", first, "arm64", peers("ALPHA", "amd64", 0, 1), 0, 3},
 		{"tied_and_its_own_architecture", first, "arm64", peers("ALPHA", "arm64", 0, 1), 1, 0},
 	} {

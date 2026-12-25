@@ -606,19 +606,27 @@ func (pr *project) checkRepo(ctx context.Context) error {
 }
 
 // leavePublic refuses the runners of a repository that turned public and
-// drains the project at once: its drain removes every runner it holds,
-// busy ones included, instead of waiting for their jobs (drain).
+// drains its projects at once, whichever of them asked: the drain removes every
+// runner they hold, busy ones included, instead of waiting for their jobs
+// (drain).
 func (pr *project) leavePublic() {
-	pr.mu.Lock()
-	first := !pr.public
-	pr.public, pr.privateAt = true, time.Time{}
-	pr.up, pr.reason = false, notPrivate
-	pr.mu.Unlock()
-	if !first {
-		return
+	pr.s.mu.Lock()
+	prs := pr.s.projectList()
+	pr.s.mu.Unlock()
+	for _, o := range append(prs, pr) {
+		if o.repo != pr.repo {
+			continue
+		}
+		o.mu.Lock()
+		first := !o.public
+		o.public, o.privateAt = true, time.Time{}
+		o.up, o.reason = false, notPrivate
+		o.mu.Unlock()
+		if first {
+			o.log.Warn("the repository is no longer private; refusing its runners and removing its containers now")
+			pr.s.requestDrain(o)
+		}
 	}
-	pr.log.Warn("the repository is no longer private; refusing its runners and removing its containers now")
-	pr.s.requestDrain(pr)
 }
 
 func (pr *project) isPublic() bool {
