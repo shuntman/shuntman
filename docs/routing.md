@@ -5,9 +5,9 @@ and how to route to a runner that is not this pool. The
 [README](../README.md#routing-and-fallback-to-github-hosted-runners) has the minimal workflow and
 what a run says when it [falls back](../README.md#what-happens-when-no-machine-is-awake).
 
-Every machine that serves a repository in the container class registers a scale set with three
-labels: the set's name, `<identity>`; `<identity>-local`, shared by all of those machines; and
-`<identity>-local-<arch>` for its architecture, `arm64` or `amd64` (for the identity `alpha` on an
+Every machine that serves a repository in the container class registers two scale sets.
+One carries its own name and `<identity>-local`, shared by all of those machines; the other carries
+`<identity>-local-<arch>`, for the jobs tied to its architecture, `arm64` or `amd64` (for the identity `alpha` on an
 Apple silicon Mac: `alpha-local` and `alpha-local-arm64`). The docker class registers
 `<identity>-docker` instead, and neither `-local` label. The `route` action emits
 `<identity>-local` when at least one machine has a fresh heartbeat, and the hosted label you pass

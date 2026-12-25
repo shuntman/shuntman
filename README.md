@@ -333,7 +333,7 @@ To remove everything the installer placed, run `./install.sh --uninstall` (see
 ## How it works: slots, heartbeats and labels
 
 1. A repository opts in by committing a marker, `.github/shuntman.json`, on its default branch.
-2. A `shuntman` program on each machine registers one scale set per served repository and starts one
+2. A `shuntman` program on each machine registers scale sets for each served repository and starts one
    ephemeral runner container per job, up to the machine's slot limit.
 3. Each machine publishes a heartbeat as a repository variable. A hosted `route` job reads the
    heartbeats and decides whether the expensive jobs run on your machines or on a hosted runner.
@@ -395,15 +395,15 @@ otherwise; with `arch` it counts only the machines of that architecture. The wor
 form, `arch`, every input and output, and the heartbeat format. `shuntman status --machines` shows every
 machine of the pool ([runbook](docs/runbook.md#the-fleet)).
 
-With several machines, the marker can order them: `"machines": ["ALPHA", "BETA"]` lists heartbeat machine
-names (1 to 12 of `A-Z` and `0-9`, each once), and a machine it does not list comes after the listed ones,
-by name. Each machine reads the repository's variables every 30 seconds and takes none of its jobs while a
-machine of its own architecture earlier in the order has a fresh heartbeat with a free slot, so jobs go to
-the first machine with room and spill over to the next. `machines` orders the machines of one
-architecture: a machine of the other one never holds a machine back. A Mac that goes to sleep keeps a
-fresh heartbeat for up to 5 minutes, so the machines after it may wait about 6 minutes before they take
-its jobs. Without `machines`, or with an empty list, every fresh machine takes jobs as it can, and the docker class is never held
-back.
+With several machines, `shuntman order BETA ALPHA` on any one of them sets which takes jobs first, for every
+repository it serves (heartbeat machine names; one it does not list comes after the listed ones, by name).
+`shuntman order` prints the order set there, `shuntman order --clear` removes it, and the latest order set on
+any machine wins. The pool publishes it in the repository variable `SHUNTMAN_ORDER`, and every machine reads
+the variables once a minute. A machine takes no new container job while an earlier one, of either
+architecture, has a free slot and a heartbeat at most 150 seconds old; with
+[robosled](docs/runbook.md#robosled), it also takes no more jobs than its memory holds while any other machine
+has room, with an order or without. Jobs tied to an architecture wait only for machines of that architecture.
+Without an order, every fresh machine takes jobs as it can. The docker class is never held back.
 
 ### What happens when no machine is awake
 
