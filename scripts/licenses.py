@@ -4,7 +4,8 @@
 Usage: python3 -I scripts/licenses.py > THIRD_PARTY_LICENSES.md
 
 The modules are those `go list -deps ./cmd/shuntman` names for the systems .goreleaser.yaml builds,
-and Go's own standard library. Each must ship a license of a known kind. A test fails when the file
+and Go's own standard library, whose license is third_party/GO_LICENSE, a copy: the Go that runs
+this script does not matter. Each must ship a license of a known kind. A test fails when the file
 and this output differ; no version is printed, so an update of a module changes the file only when
 its license changes. Python standard library only.
 """
@@ -15,11 +16,10 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TARGETS = [("darwin", "arm64"), ("darwin", "amd64"), ("linux", "arm64"), ("linux", "amd64")]
 FILES = re.compile(r"(LICEN[CS]E|COPYING|NOTICE)(\.txt|\.md)?", re.IGNORECASE)
 KINDS = {  # a sentence of each license
     "Apache-2.0": "Licensed under the Apache License, Version 2.0",
-    "BSD": "Redistributions in binary form must reproduce the above copyright notice",
+    "BSD-3-Clause": "contributors may be used to endorse or promote products derived from this software",
     "MIT": "Permission is hereby granted, free of charge, to any person obtaining a copy",
 }
 
@@ -29,23 +29,33 @@ def go(*args, **env):
     return subprocess.run(["go", *args], cwd=ROOT, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
+def release_targets():
+    """The systems and architectures .goreleaser.yaml builds, each with each."""
+    with open(os.path.join(ROOT, ".goreleaser.yaml"), encoding="utf-8") as f:
+        config = f.read()
+    lists = [re.search(rf"^    {key}:\n((?:      - \w+\n)+)", config, re.MULTILINE) for key in ("goos", "goarch")]
+    if None in lists:
+        sys.exit("licenses.py: .goreleaser.yaml has no list of goos or goarch")
+    systems, archs = (re.findall(r"\w+", found[1]) for found in lists)
+    return [(system, arch) for system in systems for arch in archs]
+
+
 def linked():
     """The folder of each module the binary links on some release target, by module path."""
     form = "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Dir}}{{end}}{{end}}"
     found = {}
-    for goos, goarch in TARGETS:
+    for goos, goarch in release_targets():
         out = go("list", "-deps", "-f", form, "./cmd/shuntman", GOOS=goos, GOARCH=goarch)
         found.update(line.split("\t") for line in out.splitlines() if line)
     return found
 
 
-def license_of(name, folder):
-    """The kinds and the text of the license files in the module's folder."""
+def license_of(name, paths):
+    """The kinds and the text of the license files."""
     texts = []
-    for file in sorted(os.listdir(folder)):
-        if FILES.fullmatch(file):
-            with open(os.path.join(folder, file), encoding="utf-8") as f:
-                texts.append("\n".join(line.rstrip() for line in f.read().strip("\n").splitlines()))
+    for path in paths:
+        with open(path, encoding="utf-8") as f:
+            texts.append("\n".join(line.rstrip() for line in f.read().strip("\n").splitlines()))
     text = "\n\n".join(texts)
     flat = " ".join(text.split())
     kinds = [kind for kind, sentence in KINDS.items() if sentence in flat]
@@ -55,8 +65,10 @@ def license_of(name, folder):
 
 
 def main():
-    modules = {"Go standard library": go("env", "GOROOT").strip(), **dict(sorted(linked().items()))}
-    found = {name: license_of(name, folder) for name, folder in modules.items()}
+    paths = {"Go standard library": [os.path.join(ROOT, "third_party", "GO_LICENSE")]}
+    for name, folder in sorted(linked().items()):
+        paths[name] = [os.path.join(folder, file) for file in sorted(os.listdir(folder)) if FILES.fullmatch(file)]
+    found = {name: license_of(name, files) for name, files in paths.items()}
     texts = {}  # (kinds, text) -> the modules that ship it
     for name, entry in found.items():
         texts.setdefault(entry, []).append(name)

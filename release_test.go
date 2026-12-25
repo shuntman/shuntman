@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -129,7 +130,8 @@ func TestWheelsNeedEveryPlatform(t *testing.T) {
 // The binary holds other modules' code, whose licences ask that their text
 // goes with it. The file is what scripts/licenses.py finds in the build, and
 // both the archives and the wheels carry it. Mutations: a linked module left
-// out of the file; the file left out of .goreleaser.yaml or of wheel.py.
+// out of the file; the file left out of .goreleaser.yaml or of wheel.py; a
+// kind of license left out of the wheels' expression.
 func TestDocsThirdPartyLicenses(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
@@ -153,5 +155,48 @@ func TestDocsThirdPartyLicenses(t *testing.T) {
 		if b, err := os.ReadFile(file); err != nil || !strings.Contains(string(b), line) {
 			t.Errorf("%s does not carry %s (%v)", file, name, err)
 		}
+	}
+	wheel, err := os.ReadFile("scripts/wheel.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expression := regexp.MustCompile(`License-Expression: ([^\\]+)`).FindStringSubmatch(string(wheel))
+	rows := regexp.MustCompile(`(?m)^\| \S.* \| (.+) \|$`).FindAllStringSubmatch(string(want), -1)
+	if expression == nil || len(rows) < 3 {
+		t.Fatalf("expression %q, %d rows", expression, len(rows))
+	}
+	for _, row := range rows[1:] { // below the header
+		for _, kind := range strings.Split(row[1], " and ") {
+			if !slices.Contains(strings.Split(expression[1], " AND "), kind) {
+				t.Fatalf("the wheels' license expression %q lacks %s", expression[1], kind)
+			}
+		}
+	}
+}
+
+// The licenses are looked up for the systems .goreleaser.yaml builds, and
+// nothing is read from the Go that runs the script: a new Go must not turn
+// every pull request red. Mutations: a list of systems in the script; Go's
+// license from GOROOT.
+func TestLicensesFollowTheReleaseTargets(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3")
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"scripts/licenses.py", "third_party/GO_LICENSE", ".goreleaser.yaml"} {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(dir, name), strings.Replace(string(b), "      - darwin\n", "      - darwin\n      - plan9\n", 1), 0o644)
+	}
+	write(t, filepath.Join(dir, "bin", "go"), "#!/bin/sh\n[ \"$1\" = list ] && echo \"$GOOS/$GOARCH\" >> \"$LOG\"\n", 0o755)
+	cmd := exec.Command(python, "-I", filepath.Join(dir, "scripts", "licenses.py"))
+	cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin") + ":/usr/bin:/bin", "LOG=" + filepath.Join(dir, "log")}
+	out, err := cmd.CombinedOutput()
+	log, _ := os.ReadFile(filepath.Join(dir, "log"))
+	if want := "darwin/arm64\ndarwin/amd64\nplan9/arm64\nplan9/amd64\nlinux/arm64\nlinux/amd64\n"; err != nil || string(log) != want {
+		t.Fatalf("%v, looked at:\n%swant:\n%s%s", err, log, want, out)
 	}
 }

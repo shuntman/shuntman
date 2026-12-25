@@ -10,7 +10,7 @@ differs.
 
 | Module | License |
 |---|---|
-| Go standard library | BSD |
+| Go standard library | BSD-3-Clause |
 | github.com/BurntSushi/toml | MIT |
 | github.com/actions/scaleset | MIT |
 | github.com/cespare/xxhash/v2 | MIT |
@@ -24,20 +24,20 @@ differs.
 | github.com/go-logr/logr | Apache-2.0 |
 | github.com/go-logr/stdr | Apache-2.0 |
 | github.com/golang-jwt/jwt/v5 | MIT |
-| github.com/google/uuid | BSD |
+| github.com/google/uuid | BSD-3-Clause |
 | github.com/moby/docker-image-spec | Apache-2.0 |
 | github.com/moby/moby/api | Apache-2.0 |
 | github.com/moby/moby/client | Apache-2.0 |
 | github.com/opencontainers/go-digest | Apache-2.0 |
 | github.com/opencontainers/image-spec | Apache-2.0 |
 | go.opentelemetry.io/auto/sdk | Apache-2.0 |
-| go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp | Apache-2.0 and BSD |
-| go.opentelemetry.io/otel | Apache-2.0 and BSD |
-| go.opentelemetry.io/otel/log | Apache-2.0 and BSD |
-| go.opentelemetry.io/otel/metric | Apache-2.0 and BSD |
-| go.opentelemetry.io/otel/trace | Apache-2.0 and BSD |
+| go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp | Apache-2.0 and BSD-3-Clause |
+| go.opentelemetry.io/otel | Apache-2.0 and BSD-3-Clause |
+| go.opentelemetry.io/otel/log | Apache-2.0 and BSD-3-Clause |
+| go.opentelemetry.io/otel/metric | Apache-2.0 and BSD-3-Clause |
+| go.opentelemetry.io/otel/trace | Apache-2.0 and BSD-3-Clause |
 
-## Go standard library: BSD
+## Go standard library: BSD-3-Clause
 
 ```text
 Copyright 2009 The Go Authors.
@@ -1193,7 +1193,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## github.com/google/uuid: BSD
+## github.com/google/uuid: BSD-3-Clause
 
 ```text
 Copyright (c) 2009,2014 Google Inc. All rights reserved.
@@ -1616,7 +1616,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    limitations under the License.
 ```
 
-## go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp, go.opentelemetry.io/otel, go.opentelemetry.io/otel/log, go.opentelemetry.io/otel/metric, go.opentelemetry.io/otel/trace: Apache-2.0 and BSD
+## go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp, go.opentelemetry.io/otel, go.opentelemetry.io/otel/log, go.opentelemetry.io/otel/metric, go.opentelemetry.io/otel/trace: Apache-2.0 and BSD-3-Clause
 
 ```text
                                  Apache License

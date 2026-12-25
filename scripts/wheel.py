@@ -90,7 +90,7 @@ def wheel(archive, out_dir):
     metadata = "".join(
         [
             "Metadata-Version: 2.4\nName: shuntman\n",
-            f"Version: {version}\nSummary: {SUMMARY}\nLicense-Expression: MIT\n",
+            f"Version: {version}\nSummary: {SUMMARY}\nLicense-Expression: MIT AND Apache-2.0 AND BSD-3-Clause\n",
             "".join(f"License-File: {name}\n" for name in LICENSES),
             "".join(f"Classifier: {name}\n" for name in CLASSIFIERS),
             f"Keywords: {','.join(KEYWORDS)}\n",
