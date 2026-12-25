@@ -602,8 +602,9 @@ account's hosted jobs, `route` cannot start, so nothing is routed.
 GitHub then fails each hosted job within seconds, with "The job was not started because recent account
 payments have failed or your spending limit needs to be increased". It does not bill self-hosted
 runners, and in December 2026 one person reported a self-hosted job that finished while hosted ones were
-still refused. We have not been through such a block with this pool. The `route` job is hosted, so take it out:
-[Run with no hosted job](docs/routing.md#run-with-no-hosted-job) has two ways, and what is known about the block.
+still refused. We have not been through such a block with this pool. The `route` job is hosted, so take
+it out: [Run with no hosted job](docs/routing.md#run-with-no-hosted-job) has two ways, and what is known
+about the block.
 
 ### Can a coding agent set it up for me?
 

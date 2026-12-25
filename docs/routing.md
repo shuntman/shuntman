@@ -144,10 +144,11 @@ jobs:
 `gh variable delete CI_RUNS_ON` brings them back. A job that is already queued keeps its label: cancel
 the run and re-run it.
 
-**Let `runs-on` read the heartbeats.** The jobs go to hosted runners once every machine has
-withdrawn its heartbeat. A machine does so when its pool stops, when Docker is down there or the project is
-unhealthy on it, and, on a Mac only, before it sleeps. A Linux or WSL2 machine that sleeps says nothing, so
-the jobs wait for it: use this form where the last machine to go is a Mac, or a pool you stop. Name each machine's variable, as `gh variable list` shows it:
+**Let `runs-on` read the heartbeats.** The jobs go to hosted runners once every machine named
+there has withdrawn its heartbeat. A machine does so when its pool stops, when Docker is down there or the
+project is unhealthy on it, and, on a Mac only, before it sleeps. A Linux or WSL2 machine that sleeps
+withdraws nothing. Its old heartbeat stays, and while no other machine is awake the jobs wait, so this form
+suits Macs, and machines that do not sleep. Name each machine's variable, as `gh variable list` shows it:
 
 ```yaml
 jobs:
@@ -163,7 +164,7 @@ it. A pool older than 1.1.0 withdraws nothing.
 | Hosted jobs per run | one, then none while a machine is fresh | none | none while a machine is awake |
 | One machine asleep or gone, another awake | the other takes the jobs | the same | the same |
 | Every machine withdrew its heartbeat: a Mac asleep, a pool stopped, Docker down | `fallback` decides | the jobs wait | hosted |
-| The last machine went silent: Linux or WSL2 asleep, power or network lost, a pool killed | `fallback` decides, once the heartbeat is 5 minutes old | the jobs wait | the jobs wait: an expression has no clock |
+| No machine is awake, and one or more went silent: Linux or WSL2 asleep, power or network lost, a pool killed | `fallback` decides, once the newest heartbeat is 5 minutes old | the jobs wait | the jobs wait: an expression has no clock |
 | Shards from the free machines, and a notice that says why | yes | no | no |
 
 A waiting job fails after 24 hours in the queue. None of the three makes the pool ask GitHub for more.
