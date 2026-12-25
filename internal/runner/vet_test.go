@@ -66,22 +66,25 @@ func TestVetRefusalMintsNothing(t *testing.T) {
 }
 
 // The vet runs again right before each mint: a refusal that comes after
-// Desired's own vet passed still mints nothing, and gives the slot back.
+// Desired's own vet passed still mints nothing, and gives the slot back. A
+// runner to be parked is no exception. Mutation: vetting only unparked starts.
 func TestVetRunsBeforeEachMint(t *testing.T) {
-	v := &fakeVet{}
-	h := newHarnessWith(NewSlots(2), func(c *ScalerConfig) {
-		c.Vet = func(ctx context.Context) error {
+	for _, parked := range []bool{false, true} {
+		v, a := &fakeVet{}, newFakeAdmit()
+		a.budgeted = parked
+		h := parkHarness(t, a, &fakeWaker{})
+		h.scaler.vet = func(ctx context.Context) error {
 			err := v.vet(ctx)
 			v.set(errors.New("the repository is no longer private"))
 			return err
 		}
-	})
-	desired(t, h.scaler, 1)
-	if n := v.count(); n != 2 {
-		t.Fatalf("%d vets, want Desired's and the mint's", n)
-	}
-	if m := h.jit.minted(); len(m) != 0 || h.scaler.slots.InUse() != 0 {
-		t.Fatalf("minted %v, %d slots in use, for a runner whose vet refused at the mint", m, h.scaler.slots.InUse())
+		desired(t, h.scaler, 1)
+		if n := v.count(); n != 2 {
+			t.Fatalf("parked %v: %d vets, want Desired's and the mint's", parked, n)
+		}
+		if m := h.jit.minted(); len(m) != 0 || h.scaler.slots.InUse() != 0 {
+			t.Fatalf("parked %v: minted %v, %d slots in use, for a runner whose vet refused at the mint", parked, m, h.scaler.slots.InUse())
+		}
 	}
 }
 
