@@ -185,9 +185,13 @@ func (c *Client) once(ctx context.Context, method, rawURL, accept string, body [
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// The list of repositories is always read in full: an ETag covers the body
+	// alone, and a 304 to a login has no Link, so a new page would stay unseen.
+	// The list of variables has its total in the body.
+	keep := method == http.MethodGet && !strings.HasPrefix(rawURL, c.base+"/user/repos?")
 	key := accept + " " + rawURL
 	var last *result
-	if method == http.MethodGet {
+	if keep {
 		c.mu.Lock()
 		last = c.answers[key]
 		c.mu.Unlock()
@@ -211,11 +215,14 @@ func (c *Client) once(ctx context.Context, method, rawURL, accept string, body [
 		return last, nil
 	}
 	res := &result{status: resp.StatusCode, header: resp.Header, body: b, tok: tok}
-	if method == http.MethodGet && res.status == http.StatusOK && res.header.Get("ETag") != "" {
+	if keep && res.status == http.StatusOK && res.header.Get("ETag") != "" {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if len(c.answers) >= maxAnswers {
-			clear(c.answers)
+			for old := range c.answers { // any one makes room
+				delete(c.answers, old)
+				break
+			}
 		}
 		c.answers[key] = res
 	}
