@@ -402,7 +402,7 @@ any machine wins. The pool publishes it in the repository variable `SHUNTMAN_ORD
 the variables once a minute; until they all have read a new order, two machines can each leave a job to the
 other, for up to about a minute. No machine follows an order in a repository it could not be published to, and
 `shuntman status` says why. A machine takes no new container job while an earlier one, of either
-architecture, has a free slot and a heartbeat at most 150 seconds old; with
+architecture, has a free slot and a heartbeat at most 240 seconds old; with
 [robosled](docs/runbook.md#robosled), it also takes no more jobs than its memory holds while any other machine
 has room, with an order or without. Jobs tied to an architecture wait only for machines of that architecture.
 Without an order, every fresh machine takes jobs as it can. The docker class is never held back.
