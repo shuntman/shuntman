@@ -70,14 +70,15 @@ fi
 
 # 2. A writable runner root. cp -a keeps modes and symlinks; failing to keep
 # the owner is not an error for a non-root user. The root's own mode is copied
-# too, so make it writable for the owner again. The runner sets each line of a
-# .env in its root over its environment, so one the image left there goes first.
+# too, so make it writable for the owner again. Whatever the runner reads in its
+# root about itself (settings, credentials, a .env it sets over its environment)
+# is in a file that starts with a dot, so those the image left there go first.
 if [ ! -d "$mount_dir" ]; then
 	echo "shuntman: runner tree $mount_dir not found" >&2
 	exit 2
 fi
 mkdir -p "$root_dir"
-rm -rf "$root_dir/.env"
+rm -rf "$root_dir"/.[!.]* "$root_dir"/..?*
 cp -a "$mount_dir"/. "$root_dir"/
 chmod u+w "$root_dir"
 
