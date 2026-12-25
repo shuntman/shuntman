@@ -128,6 +128,9 @@ func formatStatus(s supervisor.Snapshot, goos string) string {
 		fmt.Fprintf(&b, ", %s invalid", clean(s.Jobs.Error))
 	}
 	b.WriteByte('\n')
+	if q := s.Quota; q != nil && q.Left < q.Limit/5 {
+		fmt.Fprintf(&b, "GitHub requests: %d of %d left for this login until %s\n", q.Left, q.Limit, time.Unix(q.ResetUnix, 0).Format("15:04"))
+	}
 
 	name := func(p supervisor.ProjectHealth) string {
 		if p.DockerClass {

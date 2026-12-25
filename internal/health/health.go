@@ -71,7 +71,8 @@ func authorized(r *http.Request, token string) bool {
 // Redact is the Snapshot without what one project must not read of another:
 // each reason is cut to its class, and the image, the stuck and waiting jobs, why
 // it takes no new job and the order's error are left out, and so are a repository
-// the pool does not serve, the runners not woken yet and the other machines.
+// the pool does not serve, the runners not woken yet, the other
+// machines and the GitHub quota.
 // The pool's own state, the other repositories and the counts stay.
 func Redact(s supervisor.Snapshot) supervisor.Snapshot {
 	s.Redacted = true
@@ -85,6 +86,7 @@ func Redact(s supervisor.Snapshot) supervisor.Snapshot {
 		projects = append(projects, p)
 	}
 	s.Projects, s.Unwoken, s.Fleet = projects, nil, nil
+	s.Quota = nil
 	return s
 }
 

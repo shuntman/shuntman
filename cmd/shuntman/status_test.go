@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shuntman/shuntman/internal/admit"
+	"github.com/shuntman/shuntman/internal/github"
 	"github.com/shuntman/shuntman/internal/health"
 	"github.com/shuntman/shuntman/internal/supervisor"
 )
@@ -115,6 +117,21 @@ func TestStatusOfAnIdleMachine(t *testing.T) {
 		"  example/b  not served here: its marker lists arm64, and this machine is amd64\n"
 	if _, stdout, _ := do(t, svc, "status"); !strings.HasSuffix(stdout, want) {
 		t.Fatalf("stdout:\n%s\nwant:\n%s", stdout, want)
+	}
+}
+
+// Less than a fifth of GitHub's hourly requests left is said, before the
+// heartbeats fail for want of them. Mutations: never; always.
+func TestStatusWarnsOfTheQuota(t *testing.T) {
+	reset := time.Date(2027, 1, 2, 11, 33, 0, 0, time.Local)
+	for left, want := range map[int]string{999: "GitHub requests: 999 of 5000 left for this login until 11:33\n", 1000: ""} {
+		snap := statusFixture()
+		snap.Quota = &github.Quota{Limit: 5000, Left: left, ResetUnix: reset.Unix()}
+		svc, _ := statusServices(http.StatusOK, snap, nil)
+		_, stdout, _ := do(t, svc, "status")
+		if _, after, _ := strings.Cut(stdout, "in use\n"); !strings.HasPrefix(after, want+"  example/DNA") {
+			t.Errorf("%d left:\n%s\nwant %q", left, stdout, want)
+		}
 	}
 }
 

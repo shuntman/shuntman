@@ -115,6 +115,9 @@ func TestCapacityIsZeroWhileAsleep(t *testing.T) {
 		}
 	}
 	h.eventually("awake", is("2", "1"))
+	if q := h.sup.Snapshot().Quota; q == nil || q.Left != 7 || q.ResetUnix <= h.clock.Now().Unix() {
+		t.Fatalf("quota %+v, want the client's", q)
+	}
 	h.actions.Assign(alphaSet, 1)
 	h.eventually("a runner", func() bool { return len(h.docker.runners(h.imageOf("alpha"))) == 1 })
 	h.sup.SetAwake(false)

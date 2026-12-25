@@ -162,6 +162,8 @@ type GitHub interface {
 	Variables(ctx context.Context, full string) (map[string]string, error)
 	// SetVariable publishes the machine order set here.
 	SetVariable(ctx context.Context, full, name, value string) error
+	// Quota is what the last answers said is left of the hourly requests.
+	Quota(now time.Time) *github.Quota
 }
 
 // Session is an open message session of one scale set.
@@ -320,6 +322,10 @@ type Snapshot struct {
 	// Fleet is the machine order and the machines; the redacted body leaves
 	// it out.
 	*Fleet
+	// Quota is what is left of the GitHub login's hourly requests, which it
+	// shares with all else that login does; absent before the first answer and
+	// from the redacted body.
+	Quota *github.Quota `json:"github_quota,omitempty"`
 	// Redacted is set on the body /healthz serves without the pool's token:
 	// each reason is cut to its Class, and images, stuck jobs, NoNewJobs and
 	// Elsewhere are left out, and OrderError too.
@@ -1182,6 +1188,7 @@ func (s *Supervisor) Snapshot() Snapshot {
 	}
 	snap.Projects = append(snap.Projects, gone...)
 	snap.Fleet = fleet(prs, s.deps.Clock.Now().Unix())
+	snap.Quota = s.deps.GitHub.Quota(s.deps.Clock.Now())
 	return snap
 }
 

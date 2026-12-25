@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -100,8 +101,9 @@ type Client struct {
 
 	mu sync.Mutex
 	// answers are the GETs' last answers that had an ETag, by media type and
-	// URL, at most maxAnswers.
+	// URL, at most maxAnswers; quotas is noteQuota's.
 	answers map[string]*result
+	quotas  map[int64]Quota
 }
 
 // maxAnswers bounds the answers kept: a pool asks for a few per repository, and
@@ -126,7 +128,44 @@ func New(tok TokenSource, baseURL string) *Client {
 
 		downloadIdle: downloadIdle,
 		answers:      map[string]*result{},
+		quotas:       map[int64]Quota{},
 	}
+}
+
+// Quota is what GitHub said is left of the account's hourly requests.
+type Quota struct {
+	Limit     int   `json:"limit"`
+	Left      int   `json:"left"`
+	ResetUnix int64 `json:"reset_unix"`
+}
+
+// Quota is the window with the least left of those not reset yet, nil when no
+// answer told of one.
+func (c *Client) Quota(now time.Time) *Quota {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var least *Quota
+	for reset, q := range c.quotas {
+		if reset <= now.Unix() {
+			delete(c.quotas, reset)
+		} else if least == nil || q.Left < least.Left {
+			least = &q
+		}
+	}
+	return least
+}
+
+// noteQuota keeps what an answer says of the quota, by the window's reset.
+func (c *Client) noteQuota(h http.Header) {
+	limit, err1 := strconv.Atoi(h.Get("X-RateLimit-Limit"))
+	left, err2 := strconv.Atoi(h.Get("X-RateLimit-Remaining"))
+	reset, err3 := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64)
+	if err := errors.Join(err1, err2, err3); err != nil || h.Get("X-RateLimit-Resource") != "core" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.quotas[reset] = Quota{limit, left, reset}
 }
 
 type result struct {
@@ -207,6 +246,7 @@ func (c *Client) once(ctx context.Context, method, rawURL, accept string, body [
 	if len(b) > maxBody {
 		return nil, fmt.Errorf("github: %s %s: response larger than %d bytes", method, c.displayPath(rawURL), maxBody)
 	}
+	c.noteQuota(resp.Header)
 	if last != nil && resp.StatusCode == http.StatusNotModified {
 		return last, nil
 	}

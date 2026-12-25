@@ -656,3 +656,33 @@ func TestAnUnchangedAnswerIsAskedForConditionally(t *testing.T) {
 		t.Fatalf("%d answers 304, %v; want 3", conditional, err)
 	}
 }
+
+// GitHub counts an account's requests in more than one window: the one with the
+// least left is told, also from an error, until it resets. Mutations: the last
+// answer's window; one already reset; another resource's.
+func TestQuotaIsTheWindowWithTheLeastLeft(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	var head map[string]string
+	c, _, srv := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		for k, v := range head {
+			w.Header().Set("X-RateLimit-"+k, v)
+		}
+		w.WriteHeader(http.StatusForbidden)
+	})
+	if q := c.Quota(now); q != nil {
+		t.Fatalf("a quota before any answer: %+v", q)
+	}
+	for _, w := range [][4]string{{"core", "5000", "7", "1800000060"}, {"core", "5000", "4000", "1800000600"}, {"search", "30", "0", "1800000500"}, {"core", "5000", "3999", "1800000600"}, {"core", "x", "", ""}} {
+		head = map[string]string{"Resource": w[0], "Limit": w[1], "Remaining": w[2], "Reset": w[3]}
+		_, _ = c.get(context.Background(), srv.URL, "")
+	}
+	if q := c.Quota(now); q == nil || *q != (Quota{5000, 7, 1800000060}) {
+		t.Fatalf("quota %+v, want the window with 7 left", q)
+	}
+	if q := c.Quota(now.Add(time.Minute)); q == nil || *q != (Quota{5000, 3999, 1800000600}) {
+		t.Fatalf("quota %+v a minute later, want the other window's newest", q)
+	}
+	if q := c.Quota(now.Add(time.Hour)); q != nil {
+		t.Fatalf("quota %+v after every reset", q)
+	}
+}
