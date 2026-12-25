@@ -121,7 +121,9 @@ func formatFleet(rows []fleetRow) string {
 	_, _ = fmt.Fprintln(w, "machine\tarch\theartbeat\tslots\tfree\trepositories")
 	for _, r := range rows {
 		beat := "in the future"
-		if r.age >= -machine.MaxAhead {
+		if r.Epoch == machine.Withdrawn {
+			beat = "asleep or stopped"
+		} else if r.age >= -machine.MaxAhead {
 			state := "stale"
 			if r.Fresh {
 				state = "fresh"

@@ -86,7 +86,7 @@ A heartbeat is the variable `SHUNTMAN_HB_<MACHINE>` with the value
 `"<unix epoch> <slots> <free> <arch>"`, for example `"1796916768 3 2 arm64"`: `<slots>` is 1 to 8,
 `<free>` (0 to 8) is the slots that machine would fill now, and `<arch>` is `arm64` or `amd64`. The
 routing counts the slots alone. It is fresh when it is at most 300 seconds old and at most 30 seconds
-in the future. Keys and values that do not match that shape are ignored.
+in the future. Epoch `0` is a heartbeat the machine withdrew, asleep or stopped. Keys and values that do not match that shape are ignored.
 
 When it falls back, `route` says so in an annotation. With `arch`, `<a>` below is the architecture
 and a space, and the newest heartbeat is the newest of that architecture; without it, `<a>` is
@@ -96,6 +96,7 @@ empty:
 ::notice title=shuntman::no <a>heartbeat found; running on <label>
 ::warning title=shuntman::no fresh <a>heartbeat (the newest, SHUNTMAN_HB_EXAMPLEMACBO, is 1d 18h old); running on <label>
 ::warning title=shuntman::no fresh <a>heartbeat (the newest, SHUNTMAN_HB_EXAMPLEMACBO, is in the future); running on <label>
+::warning title=shuntman::no fresh <a>heartbeat (the newest, SHUNTMAN_HB_EXAMPLEMACBO, is asleep or stopped); running on <label>
 ::notice title=shuntman::no fresh <a>machine; jobs wait for one on <label>
 ::notice title=shuntman::no fresh <a>machine; skip is true
 ```

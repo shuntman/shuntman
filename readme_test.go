@@ -32,6 +32,7 @@ func TestDocsReadmeQuotesRouteMessages(t *testing.T) {
 		// A pool down for 42 hours: 151200 s before now.
 		{"stale heartbeat", `{"SHUNTMAN_HB_EXAMPLEMACBO":"848800 4 0 arm64"}`},
 		{"heartbeat from the future", `{"SHUNTMAN_HB_EXAMPLEMACBO":"1000100 4 0 arm64"}`},
+		{"asleep", `{"SHUNTMAN_HB_EXAMPLEMACBO":"0 4 0 arm64"}`},
 	}
 	// Three cases, three lines: a value route.sh ignores would read as "no
 	// heartbeat" and quote the notice three times.
@@ -69,7 +70,7 @@ func TestDocsRoutingQuotesEveryAnnotation(t *testing.T) {
 		}
 		var got, want []string
 		for _, c := range []struct{ fallback, vars string }{
-			{"hosted", `{}`}, {"hosted", stale}, {"hosted", future}, {"wait", `{}`}, {"skip", `{}`},
+			{"hosted", `{}`}, {"hosted", stale}, {"hosted", future}, {"hosted", `{"SHUNTMAN_HB_EXAMPLEMACBO":"0 4 0 arm64"}`}, {"wait", `{}`}, {"skip", `{}`},
 		} {
 			got = append(got, routeAnnotations(t, "ubuntu-24.04", now, c.vars, "ARCH="+arch, "FALLBACK="+c.fallback)...)
 		}

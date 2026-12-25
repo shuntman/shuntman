@@ -22,7 +22,12 @@ holds your `gh` login and runs the code of your private repositories.
   `"<unix epoch> <slots> <free> <arch>"`, for example `"1796916768 3 2 arm64"`, but only for a
   project that is healthy, only while Docker answers, and never in probe mode. `<free>` is the slots
   the machine would fill now. The `route` action reads it and sends the expensive jobs to the
-  machines while a heartbeat is fresh (at most 300 seconds old).
+  machines while a heartbeat is fresh (at most 300 seconds old). A machine that can start no job
+  withdraws it: the epoch becomes 0, which is never fresh. The pool does so within seconds when the
+  project turns unhealthy or Docker goes down, when the pool is told to stop, and before a Mac goes to
+  sleep. A sleeping Mac also offers GitHub no capacity, through its brief maintenance wakes, until macOS
+  is fully awake; then it writes its heartbeat at once. A machine that dies without a word leaves its
+  last heartbeat to age.
 - **Slots.** How many jobs one Mac runs at once:
   `min(floor((round(GiB) - 2) / 4), floor(CPUs / 2), 8)`, where `GiB` and `CPUs` are what Docker
   reports. The pool refuses to start below 1. Every project on the Mac shares them. Each scale set tells GitHub
@@ -190,7 +195,7 @@ to 46 minutes; if the pool is still draining then, nothing is removed and the in
 unloads the agent and waits until launchd has let go of it, then runs `shuntman forget` (deletes `SHUNTMAN_HB_<MACHINE>` from every repository the pool serves; other Macs'
 variables are never touched), then removes the plist and the binary. The order matters: the heartbeat
 dies with the process, so a variable deleted before the pool is gone could be written again. Workflows
-fall back to hosted runners within five minutes, since a heartbeat is fresh for no longer than that.
+fall back to hosted runners at once, since the stopping pool withdraws its heartbeats.
 Logs, the cache, the health token, the Docker images and network, the docker class's base VMs and the
 settings file stay, as the last line says; delete them by hand if you want the space back.
 
@@ -301,7 +306,7 @@ instead, which drains it first.
   Set `instanceIdleTimeout=-1` under `[general]` in `%UserProfile%\.wslconfig` (it applies to every
   distro), and start the distro at Windows start-up, for example with a scheduled task that runs
   `wsl.exe -d <distro> --exec /bin/true`. The installer prints both.
-- **Sleep.** When Windows sleeps, the WSL VM stops with it. The heartbeat goes stale within 5
+- **Sleep.** When Windows sleeps, the WSL VM stops with it, unannounced. The heartbeat goes stale within 5
   minutes, and `route` falls back to the hosted label.
 - **The drain.** `wsl --terminate` and `wsl --shutdown` give the distro 10 to 30 seconds, whatever
   the unit says. The job containers die with the VM, and their jobs need a re-run. Run
@@ -610,16 +615,17 @@ can run it, also while its own pool is down:
 ```
 
 ```
-machine       arch   heartbeat         slots  free  repositories
-EXAMPLEMACBO  arm64  fresh, 1m ago     3      2     6 of 6
-EXAMPLEPC     amd64  fresh, 3m ago     6      4     4 of 4
-OLDMAC        arm64  stale, 2d 3h ago  2      -     0 of 6
+machine       arch   heartbeat          slots  free  repositories
+EXAMPLEMACBO  arm64  fresh, 1m ago      3      2     6 of 6
+EXAMPLEPC     amd64  fresh, 3m ago      6      4     4 of 4
+OLDMAC        arm64  stale, 2d 3h ago   2      -     0 of 6
+RESTMAC       arm64  asleep or stopped  2      -     0 of 6
 ```
 
 - `heartbeat`: the age of the machine's newest heartbeat, `fresh` at most 300 seconds old and `stale`
   after that. A value more than 30 seconds ahead of this machine's clock never becomes the row, so a
   forged one cannot hide a machine's real heartbeat; a machine with no other value reads
-  `in the future`.
+  `in the future`. `asleep or stopped`: the machine withdrew its heartbeats.
 - `slots`: what the machine publishes, which a [cap on jobs](#limiting-concurrent-jobs) does not
   lower (`shuntman status` on that machine shows the cap). `free`: its free slots, `-` when not fresh.
 - `repositories`: `k of n`, where n counts the served repositories whose marker admits the machine's
@@ -661,12 +667,12 @@ no machine has a fresh heartbeat, so the question is why this one did not.
      `systemctl status shuntman` and `journalctl -u shuntman`, see [Health and logs](#health-and-logs));
      a line starting `terminal:` names a cause the pool will not retry (see [Install](#install)).
    - `is starting`: the pool has not read Docker or prepared the runner image yet; the log has its progress.
-   - `docker down`: Docker does not answer. No heartbeat is written until it does.
-   - Healthy, but the log has `heartbeat write failed` with `Client.Timeout exceeded` or
-     `i/o timeout`: the pool could not reach GitHub within 30 seconds.
+   - `docker down`: Docker does not answer. The heartbeats are withdrawn until it does.
+   - Healthy, but the log has `heartbeat write failed` with `context deadline exceeded` or
+     `i/o timeout`: the pool could not reach GitHub within 15 seconds.
    - `login lost`: `gh` cannot give the pool a token. The pool keeps retrying and writes no
      heartbeat meanwhile. Run `gh auth status`; if `gh` is logged out, run `gh auth login`.
-   - `unhealthy: <reason>` under a project: that project writes no heartbeat; the reason says why (see
+   - `unhealthy: <reason>` under a project: that project's heartbeat is withdrawn; the reason says why (see
      [Opting a project in or out](#opting-a-project-in-or-out)). `unhealthy: starting` is a project
      whose image and preflight are still on their way, as on a first start.
    - The repository is not listed at all: the pool does not serve it (see

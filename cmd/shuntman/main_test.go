@@ -17,6 +17,7 @@ import (
 
 	"github.com/shuntman/shuntman/internal/github"
 	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/power"
 	"github.com/shuntman/shuntman/internal/supervisor"
 )
 
@@ -56,6 +57,8 @@ func (p *fakePool) Snapshot() supervisor.Snapshot {
 
 func (p *fakePool) Wake() <-chan struct{} { return nil }
 
+func (p *fakePool) SetAwake(bool) {}
+
 func (p *fakePool) FailOnLoginLoss(err error) bool {
 	if !errors.Is(err, github.ErrUnauthorized) {
 		return false
@@ -88,6 +91,7 @@ func poolServices(p *fakePool, v *recVars) services {
 			p.cfg = cfg
 			return p, v, nil
 		},
+		power: func() (<-chan power.Event, error) { return nil, nil },
 	}
 }
 
