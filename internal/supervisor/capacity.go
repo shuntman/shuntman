@@ -77,11 +77,11 @@ func (s *Supervisor) accounted() int {
 	}
 	s.mu.Unlock()
 	for _, pr := range prs {
-		pr.mu.Lock()
-		gate := pr.gate
-		pr.mu.Unlock()
-		if gate != nil && !pr.docker {
-			n += gate.Health().Held
+		if pr.docker {
+			continue
+		}
+		for _, sc := range pr.scalers() {
+			n += sc.Settled()
 		}
 	}
 	return n

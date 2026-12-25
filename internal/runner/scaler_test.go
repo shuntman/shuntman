@@ -631,6 +631,35 @@ func TestLaunchDoesNotWaitForRobosled(t *testing.T) {
 	}
 }
 
+// A runner is settled once Bind lets it go: not while it starts, nor while it
+// waits. Mutation: counting a runner that starts, or one that waits.
+func TestSettledRunnersDoNotWait(t *testing.T) {
+	a, w := newFakeAdmit(), &fakeWaker{}
+	h := parkHarness(t, a, w)
+	h.starter.onStart = func(string) {
+		if n := h.scaler.Settled(); n != 0 {
+			t.Errorf("%d settled while one starts", n)
+		}
+	}
+	desired(t, h.scaler, 1)
+	name := a.nextBind(t)
+	if n := h.scaler.Settled(); n != 0 {
+		t.Fatalf("%d settled while one waits", n)
+	}
+	a.answers <- true
+	for deadline := time.Now().Add(2 * time.Second); h.scaler.Settled() != 1; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("not settled within 2s of its admission")
+		}
+	}
+	h.scaler.Exited(name)
+	a.budgeted = false // an unparked runner waits for nothing, but it starts too
+	desired(t, h.scaler, 1)
+	if n := h.scaler.Settled(); n != 1 {
+		t.Fatalf("%d settled, want the unparked runner", n)
+	}
+}
+
 // A count dip leaves a busy parked runner's Bind waiting; the later
 // admission wakes it. Mutation: Bind on the reserving Desired's context ends
 // it.
