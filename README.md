@@ -626,7 +626,11 @@ npx skills add shuntman/shuntman --global --agent claude-code codex
 It puts the skill in `~/.agents/skills/shuntman`, where Codex reads it, and links it into
 `~/.claude/skills` for Claude Code. Then ask the agent to set up shuntman. Tested with Claude Code
 2.1 and Codex CLI 0.177 on macOS (December 2026): each lists the `shuntman` skill after the install.
-Other agents are untested.
+
+The skill also installs for Cursor (now Grok Build), OpenCode, Gemini CLI, Antigravity, GitHub Copilot,
+Windsurf (now Devin Desktop), Cline, Kilo Code, Zed, Goose and Amp: run `npx skills add shuntman/shuntman`
+and pick your agent. Their documentation says they load skills from `.agents/skills`; we have run it only
+in Claude Code and Codex. You do not need an agent to use shuntman.
 
 ### Is it faster than GitHub-hosted runners?
 

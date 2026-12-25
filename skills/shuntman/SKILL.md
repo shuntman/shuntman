@@ -249,3 +249,10 @@ Tell the user where the logs are: `~/Library/Logs/shuntman/shuntman.log` on macO
 Another machine joins the same pool by repeating steps 1, 4 and 5 on it. The marker and the workflow
 stay as they are. Two Macs whose names agree in their first 12 letters and digits collide; see
 [Adding a machine](https://github.com/shuntman/shuntman/blob/main/docs/runbook.md#adding-a-machine).
+
+## Other coding agents
+
+The skill also installs for Cursor (now Grok Build), OpenCode, Gemini CLI, Antigravity, GitHub Copilot,
+Windsurf (now Devin Desktop), Cline, Kilo Code, Zed, Goose and Amp: run `npx skills add shuntman/shuntman`
+and pick your agent. Their documentation says they load skills from `.agents/skills`; we have run it only
+in Claude Code and Codex. You do not need an agent to use shuntman.
