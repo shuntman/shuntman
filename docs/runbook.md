@@ -26,7 +26,8 @@ holds your `gh` login and runs the code of your private repositories.
   withdraws it: the epoch becomes 0, which is never fresh. The pool does so within seconds when the
   project turns unhealthy or Docker goes down, when the pool is told to stop, and before a Mac goes to
   sleep. A sleeping Mac also offers GitHub no capacity, through its brief maintenance wakes, until macOS
-  is fully awake; then it writes its heartbeat at once. A machine that dies without a word leaves its
+  is fully awake; then it writes its heartbeat at once. The log says `msg=power awake=false` and
+  `awake=true` for each. The Mac never waits more than 5 seconds for the pool. A machine that dies without a word leaves its
   last heartbeat to age.
 - **Slots.** How many jobs one Mac runs at once:
   `min(floor((round(GiB) - 2) / 4), floor(CPUs / 2), 8)`, where `GiB` and `CPUs` are what Docker
@@ -672,8 +673,8 @@ no machine has a fresh heartbeat, so the question is why this one did not.
      a line starting `terminal:` names a cause the pool will not retry (see [Install](#install)).
    - `is starting`: the pool has not read Docker or prepared the runner image yet; the log has its progress.
    - `docker down`: Docker does not answer. The heartbeats are withdrawn until it does.
-   - Healthy, but the log has `heartbeat write failed` with `context deadline exceeded` or
-     `i/o timeout`: the pool could not reach GitHub within 15 seconds.
+   - Healthy, but the log has `heartbeat write failed` with `Client.Timeout exceeded` or
+     `i/o timeout`: the pool could not reach GitHub within 30 seconds.
    - `login lost`: `gh` cannot give the pool a token. The pool keeps retrying and writes no
      heartbeat meanwhile. Run `gh auth status`; if `gh` is logged out, run `gh auth login`.
    - `unhealthy: <reason>` under a project: that project's heartbeat is withdrawn; the reason says why (see

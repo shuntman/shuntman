@@ -2,5 +2,7 @@
 
 package power
 
+import "log/slog"
+
 // Watch has nothing to report: no event ever comes.
-func Watch() (<-chan Event, error) { return nil, nil }
+func Watch(func(bool), *slog.Logger) (<-chan Event, error) { return nil, nil }

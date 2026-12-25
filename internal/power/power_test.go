@@ -2,33 +2,65 @@ package power
 
 import (
 	"fmt"
+	"log/slog"
 	"testing"
 	"testing/synctest"
 	"time"
 )
 
+// rig is a notices with a system state to set, and what it told the pool.
+type rig struct {
+	notices
+	fully, known, awake bool
+	allowed             []uintptr
+}
+
+func newRig() *rig {
+	r := &rig{fully: true, known: true, awake: true}
+	r.out, r.log = make(chan Event, 1), slog.New(slog.DiscardHandler)
+	r.setAwake = func(awake bool) { r.awake = awake }
+	r.allow = func(id uintptr) { r.allowed = append(r.allowed, id) }
+	r.full = func() (bool, bool) { return r.fully, r.known }
+	return r
+}
+
 // Idle sleep is allowed at once; a sleep waits for its answer; a wake is told
-// once and only after a sleep. Mutations: allow a sleep before the answer; tell
-// a wake without a sleep.
+// only after a sleep. Mutations: allow a sleep before the answer; tell a wake
+// without a sleep.
 func TestMessages(t *testing.T) {
-	var allowed []uintptr
-	n := &notices{out: make(chan Event, 4), allow: func(id uintptr) { allowed = append(allowed, id) }}
-	n.message(hasPoweredOn, 0)
-	n.message(canSleep, 1)
-	n.message(willSleep, 2)
-	if got := fmt.Sprint(allowed, len(n.out)); got != "[1] 1" {
-		t.Fatalf("allowed and events = %s, want the idle sleep allowed and the sleep waiting", got)
+	r := newRig()
+	r.message(hasPoweredOn, 0)
+	r.message(canSleep, 1)
+	if got := fmt.Sprint(r.allowed, len(r.out)); got != "[1] 0" {
+		t.Fatalf("allowed and events = %s, want the idle sleep allowed and no wake", got)
 	}
-	if e := <-n.out; e.Awake {
-		t.Fatal("a sleep reads as awake")
-	} else if e.Answer(); fmt.Sprint(allowed) != "[1 2]" {
-		t.Fatalf("allowed = %v after the answer", allowed)
+	r.message(willSleep, 2)
+	if got := fmt.Sprint(r.allowed, r.awake); got != "[1] false" {
+		t.Fatalf("allowed and awake = %s before the answer", got)
 	}
-	n.message(hasPoweredOn, 0)
-	n.message(hasPoweredOn, 0)
-	if len(n.out) != 1 || !(<-n.out).Awake {
-		t.Fatal("want one wake")
+	if (<-r.out).Answer(); fmt.Sprint(r.allowed) != "[1 2]" {
+		t.Fatalf("allowed = %v after the answer", r.allowed)
 	}
+}
+
+// While nobody reads, each sleep is still let go within 5 s, once, and the
+// newest event is left to read. Mutations: no bound; events that queue up.
+func TestAStuckReaderDoesNotHoldUpTheMachine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig()
+		for id := range uintptr(3) {
+			r.message(willSleep, id)
+			time.Sleep(5 * time.Second)
+			synctest.Wait()
+			if len(r.allowed) != int(id)+1 {
+				t.Fatalf("allowed = %v five seconds after sleep %d", r.allowed, id)
+			}
+			r.message(hasPoweredOn, 0)
+		}
+		if !(<-r.out).Awake {
+			t.Fatal("the event left is not the newest")
+		}
+	})
 }
 
 // Without the wake notice, the system's own state ends the sleep; not in the
@@ -36,27 +68,44 @@ func TestMessages(t *testing.T) {
 // Mutations: no look at the state; look at once; ignore the state.
 func TestAMissedWakeNotice(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		full := true
-		n := &notices{out: make(chan Event, 4), allow: func(uintptr) {}, full: func() bool { return full }}
-		n.message(willSleep, 1)
-		<-n.out
-		look := func(d time.Duration) int {
+		r := newRig()
+		r.message(willSleep, 1)
+		look := func(d time.Duration) bool {
 			for range d / lookEvery {
 				time.Sleep(lookEvery)
-				n.look()
+				r.look()
 			}
-			return len(n.out)
+			return r.awake
 		}
-		if look(50*time.Second) != 0 {
+		if look(50 * time.Second) {
 			t.Fatal("awake before the machine could go to sleep")
 		}
-		full = false
-		if look(time.Hour) != 0 {
+		r.fully = false
+		if look(time.Hour) {
 			t.Fatal("a maintenance wake reads as awake")
 		}
-		full = true
-		if look(lookEvery) != 1 || !(<-n.out).Awake {
+		r.fully = true
+		if !look(lookEvery) || !(<-r.out).Awake {
 			t.Fatal("still asleep in a full wake")
 		}
 	})
+}
+
+// A pool started in a maintenance wake starts asleep, until a look finds a full
+// wake; an unreadable state is no sleep. Mutations: no look at the start; take
+// unreadable for asleep.
+func TestStartInAMaintenanceWake(t *testing.T) {
+	r := newRig()
+	r.fully, r.known = false, false
+	if r.start(); !r.awake {
+		t.Fatal("an unreadable state keeps the machine out")
+	}
+	r.known = true
+	if r.start(); r.awake {
+		t.Fatal("a maintenance wake at the start reads as awake")
+	}
+	r.fully = true
+	if r.look(); !r.awake {
+		t.Fatal("still asleep in a full wake")
+	}
 }

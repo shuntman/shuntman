@@ -563,8 +563,7 @@ func TestHeartbeatLogsAFailureWithoutTheValue(t *testing.T) {
 	}
 }
 
-// Asleep: the capacity goes to 0 and the heartbeats are withdrawn before the
-// machine is let go, and nothing is written, whatever wakes or time pass, until
+// Asleep: the heartbeats are withdrawn before the machine is let go, and nothing is written, whatever wakes or time pass, until
 // it is awake again; then it beats at once. Mutations: answer first; keep the
 // timers while asleep; leave the beat after a wake to its period.
 func TestHeartbeatAsleep(t *testing.T) {
@@ -572,13 +571,11 @@ func TestHeartbeatAsleep(t *testing.T) {
 	snap := &fakeSnap{snap: snapshot(2, project("example/alpha", true), project("example/beta", false))}
 	vars := &fakeVars{}
 	wake, events := make(chan struct{}), make(chan power.Event, 1)
-	var awake atomic.Bool
-	awake.Store(true)
-	start(t, Config{Every: Every, Snapshot: snap.get, Vars: vars, Wake: wake, Now: clock.Now, After: clock.After, Power: events, SetAwake: awake.Store})
+	start(t, Config{Every: Every, Snapshot: snap.get, Vars: vars, Wake: wake, Now: clock.Now, After: clock.After, Power: events})
 	waitFor(t, "the first beat", func() bool { return len(vars.all()) == 1 })
 	atAnswer := make(chan string, 1)
-	events <- power.Event{Answer: func() { atAnswer <- fmt.Sprint(awake.Load(), " ", vars.taken()) }}
-	if got := <-atAnswer; got != "false example/alpha 0 2 0 amd64" {
+	events <- power.Event{Answer: func() { atAnswer <- vars.taken() }}
+	if got := <-atAnswer; got != "example/alpha 0 2 0 amd64" {
 		t.Fatalf("when the machine was let go: %q", got)
 	}
 	for range 3 { // a maintenance wake: time passes and slots change
@@ -589,7 +586,7 @@ func TestHeartbeatAsleep(t *testing.T) {
 		t.Fatalf("%d beats, want none while asleep", n-1)
 	}
 	events <- power.Event{Awake: true, Answer: func() {}}
-	waitFor(t, "a beat at the wake", func() bool { return len(vars.all()) == 2 && awake.Load() })
+	waitFor(t, "a beat at the wake", func() bool { return len(vars.all()) == 2 })
 }
 
 // A project that turns unhealthy, or Docker going down, withdraws within
@@ -620,7 +617,7 @@ func TestHeartbeatWithdrawsWhatCannotRun(t *testing.T) {
 // the drain may take long. Mutation: Run returns without either.
 func TestHeartbeatStopWithdraws(t *testing.T) {
 	vars, events := &fakeVars{}, make(chan power.Event, 1)
-	stop := start(t, Config{Every: time.Hour, Snapshot: (&fakeSnap{snap: snapshot(2, project("example/alpha", true))}).get, Vars: vars, Power: events, SetAwake: func(bool) {}})
+	stop := start(t, Config{Every: time.Hour, Snapshot: (&fakeSnap{snap: snapshot(2, project("example/alpha", true))}).get, Vars: vars, Power: events})
 	waitFor(t, "a heartbeat", func() bool { return len(vars.all()) == 1 })
 	stop()
 	if got := vars.taken(); got != "example/alpha 0 2 0 amd64" {

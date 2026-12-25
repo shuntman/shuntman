@@ -91,7 +91,7 @@ func poolServices(p *fakePool, v *recVars) services {
 			p.cfg = cfg
 			return p, v, nil
 		},
-		power: func() (<-chan power.Event, error) { return nil, nil },
+		power: func(func(bool), *slog.Logger) (<-chan power.Event, error) { return nil, nil },
 	}
 }
 

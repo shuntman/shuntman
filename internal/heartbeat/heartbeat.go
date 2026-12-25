@@ -38,9 +38,8 @@ const wakeGap = 15 * time.Second
 // project that stopped or started being healthy.
 const checkEvery = 5 * time.Second
 
-// macOS waits 30 s before it sleeps unanswered: a write it may interrupt and
-// the withdrawal after it fit into that.
-const writeWithin, withdrawWithin = 15 * time.Second, 10 * time.Second
+// withdrawWithin bounds a withdrawal, which outlives the pool's context.
+const withdrawWithin = 10 * time.Second
 
 // VarWriter sets a repository variable. *github.Client satisfies it.
 type VarWriter interface {
@@ -58,9 +57,7 @@ type Config struct {
 	// (supervisor.Supervisor.Wake: the free slots crossed 0). Nil never wakes.
 	Wake <-chan struct{}
 	// Power is the machine's sleeps and wakes (power.Watch); nil has none.
-	// SetAwake passes each on to the pool (supervisor.Supervisor.SetAwake).
-	Power    <-chan power.Event
-	SetAwake func(awake bool)
+	Power <-chan power.Event
 	// Now and After are the clock; nil means time.Now and time.After.
 	Now   func() time.Time
 	After func(d time.Duration) <-chan time.Time
@@ -118,7 +115,6 @@ func Run(ctx context.Context, cfg Config) {
 		case <-ctx.Done():
 			return
 		case e := <-cfg.Power:
-			cfg.SetAwake(e.Awake)
 			asleep, next, check, soon = !e.Awake, nil, nil, nil
 			if asleep {
 				b.withdraw(ctx, nil)
@@ -217,12 +213,10 @@ func (b *beater) beat(ctx context.Context) (ok, lost bool) {
 	b.name, ok = name, true
 	for _, repo := range slices.Sorted(maps.Keys(repos)) {
 		if ctx.Err() != nil || len(b.Power) > 0 {
-			return ok, false
+			return ok, false // stopping, or asleep before the next write
 		}
 		b.live[repo], _ = machine.Value(machine.Withdrawn, snap.Slots, 0, snap.Arch)
-		wctx, cancel := context.WithTimeout(ctx, writeWithin)
-		err := b.Vars.SetVariable(wctx, repo, name, v)
-		cancel()
+		err := b.Vars.SetVariable(ctx, repo, name, v)
 		if err == nil {
 			continue
 		}

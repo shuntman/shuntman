@@ -90,7 +90,7 @@ type services struct {
 	newPool      func(cfg supervisor.Config, log *slog.Logger) (pool, varWriter, error)
 	newForgetter func() (forgetter, error)
 	// power reports the machine's sleeps and wakes (power.Watch).
-	power func() (<-chan power.Event, error)
+	power func(setAwake func(awake bool), log *slog.Logger) (<-chan power.Event, error)
 	// localName is this machine's name (machine.LocalName).
 	localName func(ctx context.Context) (string, error)
 	// startDeps are what the pool's start-up check reads, found as the
@@ -259,7 +259,7 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer, svc services) 
 	// The heartbeat lives and dies with the pool's signal context, not with
 	// the drain: once the pool is told to stop it claims no new jobs, so it
 	// withdraws its heartbeats at once.
-	events, err := svc.power()
+	events, err := svc.power(p.SetAwake, log)
 	if err != nil {
 		log.Warn("sleep is not announced here; asleep, this machine looks available until its heartbeat ages out", "error", err.Error())
 	}
@@ -272,7 +272,6 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer, svc services) 
 			Snapshot: p.Snapshot,
 			Wake:     p.Wake(),
 			Power:    events,
-			SetAwake: p.SetAwake,
 			Vars:     vars,
 			Fatal:    p.FailOnLoginLoss,
 			Log:      log,

@@ -34,8 +34,8 @@ func TestDocsReadmeQuotesRouteMessages(t *testing.T) {
 		{"heartbeat from the future", `{"SHUNTMAN_HB_EXAMPLEMACBO":"1000100 4 0 arm64"}`},
 		{"asleep", `{"SHUNTMAN_HB_EXAMPLEMACBO":"0 4 0 arm64"}`},
 	}
-	// Three cases, three lines: a value route.sh ignores would read as "no
-	// heartbeat" and quote the notice three times.
+	// One line per case: a value route.sh ignores would read as "no
+	// heartbeat" and quote the notice each time.
 	seen := map[string]string{}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
