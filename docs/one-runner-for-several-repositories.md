@@ -18,12 +18,13 @@ your machine.
 
 One machine can hold several runners, each in a folder of its own. In each repository, open Settings,
 Actions, Runners, New self-hosted runner. Follow the commands there, with another folder and another
-runner name each time:
+runner name each time. For the repository `alpha`, start with this and go on with what GitHub shows:
 
 ```sh
-mkdir ~/runner-alpha && cd ~/runner-alpha     # then the commands that GitHub shows for alpha
-mkdir ~/runner-beta && cd ~/runner-beta       # then those for beta
+mkdir ~/runner-alpha && cd ~/runner-alpha
 ```
+
+For `beta` it is `~/runner-beta`, and so on.
 
 `./svc.sh install` and `./svc.sh start` in each folder make it a service on a Mac. On Linux it is
 `sudo ./svc.sh install` and `sudo ./svc.sh start`.
