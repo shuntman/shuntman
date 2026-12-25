@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -96,7 +97,16 @@ type Client struct {
 	download *http.Client
 	// downloadIdle is how long a download may deliver no bytes before it is cut.
 	downloadIdle time.Duration
+
+	mu sync.Mutex
+	// answers are the GETs' last answers that had an ETag, by media type and
+	// URL, at most maxAnswers.
+	answers map[string]*result
 }
+
+// maxAnswers bounds the answers kept: a pool asks for a few per repository, and
+// for the jobs of runs that come and go.
+const maxAnswers = 200
 
 // New returns a Client. An empty baseURL means https://api.github.com.
 func New(tok TokenSource, baseURL string) *Client {
@@ -115,6 +125,7 @@ func New(tok TokenSource, baseURL string) *Client {
 		download: &http.Client{Transport: tr},
 
 		downloadIdle: downloadIdle,
+		answers:      map[string]*result{},
 	}
 }
 
@@ -153,6 +164,8 @@ func (c *Client) do(ctx context.Context, method, rawURL, accept string, payload 
 	}
 }
 
+// once sends one request, a GET with the ETag of its last answer: GitHub counts
+// no request it answers 304, and that answer then stands.
 func (c *Client) once(ctx context.Context, method, rawURL, accept string, body []byte, tok string) (*result, error) {
 	var rd io.Reader
 	if body != nil {
@@ -172,6 +185,16 @@ func (c *Client) once(ctx context.Context, method, rawURL, accept string, body [
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	key := accept + " " + rawURL
+	var last *result
+	if method == http.MethodGet {
+		c.mu.Lock()
+		last = c.answers[key]
+		c.mu.Unlock()
+	}
+	if last != nil {
+		req.Header.Set("If-None-Match", last.header.Get("ETag"))
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("github: %s %s: %s", method, c.displayPath(rawURL), scrub(err.Error(), tok))
@@ -184,7 +207,19 @@ func (c *Client) once(ctx context.Context, method, rawURL, accept string, body [
 	if len(b) > maxBody {
 		return nil, fmt.Errorf("github: %s %s: response larger than %d bytes", method, c.displayPath(rawURL), maxBody)
 	}
-	return &result{status: resp.StatusCode, header: resp.Header, body: b, tok: tok}, nil
+	if last != nil && resp.StatusCode == http.StatusNotModified {
+		return last, nil
+	}
+	res := &result{status: resp.StatusCode, header: resp.Header, body: b, tok: tok}
+	if method == http.MethodGet && res.status == http.StatusOK && res.header.Get("ETag") != "" {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if len(c.answers) >= maxAnswers {
+			clear(c.answers)
+		}
+		c.answers[key] = res
+	}
+	return res, nil
 }
 
 func (c *Client) displayPath(rawURL string) string {

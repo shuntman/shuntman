@@ -601,3 +601,58 @@ func TestQueuedJobsFailsOnAStatus(t *testing.T) {
 		t.Fatal("QueuedJobs accepted a bad repository name")
 	}
 }
+
+// A GET that GitHub answers 304 gives the answer it gave before, its next page
+// included, and a changed one the new answer; a write is never conditional.
+// Mutations: no If-None-Match; a Link lost with the 304; one media type's answer
+// for another's.
+func TestAnUnchangedAnswerIsAskedForConditionally(t *testing.T) {
+	value, conditional := "a", 0
+	var srvURL string
+	c, _, srv := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		match := r.Header.Get("If-None-Match")
+		if r.Method != http.MethodGet {
+			if match != "" {
+				t.Errorf("a conditional %s", r.Method)
+			}
+			return
+		}
+		etag := `W/"` + value + r.URL.RawQuery + r.Header.Get("Accept") + `"`
+		w.Header().Set("ETag", etag)
+		if match == etag {
+			conditional++
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if match != "" && value == "a" {
+			t.Errorf("If-None-Match %s for %s", match, etag)
+		}
+		if strings.HasSuffix(r.URL.Path, "/variables") && r.URL.Query().Get("page") == "" {
+			w.Header().Set("Link", `<`+srvURL+r.URL.Path+`?page=2>; rel="next"`)
+			_, _ = io.WriteString(w, `{"variables":[{"name":"ONE","value":"`+value+`"}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"variables":[{"name":"TWO","value":"`+value+`"}]}`)
+	})
+	srvURL = srv.URL
+	ctx := context.Background()
+	for i, v := range []string{"a", "a", "b"} {
+		value = v
+		got, err := c.Variables(ctx, "o/r")
+		if err != nil || got["ONE"] != v || got["TWO"] != v {
+			t.Fatalf("read %d: %v, %v; want both %s", i, got, err, v)
+		}
+		if want := []int{0, 2, 2}[i]; conditional != want {
+			t.Fatalf("read %d: %d answers 304 so far, want %d", i, conditional, want)
+		}
+	}
+	value = "a"
+	for _, accept := range []string{"", "x/raw", "x/raw"} {
+		if _, err := c.get(ctx, srv.URL+"/file", accept); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.SetVariable(ctx, "o/r", "ONE", "x"); err != nil || conditional != 3 {
+		t.Fatalf("%d answers 304, %v; want 3", conditional, err)
+	}
+}

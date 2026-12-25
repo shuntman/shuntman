@@ -820,7 +820,8 @@ busy. The report does not change `healthy`.
 
 The pool asks GitHub only while those conditions have held for 10 minutes, at most every 5 minutes
 per project, with at most 12 requests a check (the 10 newest queued and in-progress runs). A check
-that fails (a rate limit, a network error) logs at debug only and changes nothing.
+that fails (a rate limit, a network error) logs at debug only and changes nothing. GitHub does not
+count a request whose answer has not changed since the last one.
 
 To get the job moving, cancel the run and choose **Re-run all jobs**: the new attempt's jobs are
 offered to the pool as new requests.
