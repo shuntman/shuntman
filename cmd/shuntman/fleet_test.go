@@ -35,20 +35,22 @@ func fleetExample() []fleetRepo {
 		}
 		if i == 0 {
 			r.Vars["SHUNTMAN_HB_OLDMAC"] = hb(2*86400+3*3600, "2 1 arm64")
+			r.Vars["SHUNTMAN_HB_RESTMAC"] = "0 2 0 arm64"
 		}
 		repos = append(repos, r)
 	}
 	return repos
 }
 
-const fleetExampleTable = `machine       arch   heartbeat         slots  free  repositories
-EXAMPLEMACBO  arm64  fresh, 1m ago     3      2     6 of 6
-EXAMPLEPC     amd64  fresh, 3m ago     6      4     4 of 4
-OLDMAC        arm64  stale, 2d 3h ago  2      -     0 of 6
+const fleetExampleTable = `machine       arch   heartbeat          slots  free  repositories
+EXAMPLEMACBO  arm64  fresh, 1m ago      3      2     6 of 6
+EXAMPLEPC     amd64  fresh, 3m ago      6      4     4 of 4
+OLDMAC        arm64  stale, 2d 3h ago   2      -     0 of 6
+RESTMAC       arm64  asleep or stopped  2      -     0 of 6
 `
 
 // EXAMPLEPC counts four repositories: two markers list arm64 only. OLDMAC is
-// stale, so its free slots are not shown.
+// stale, so its free slots are not shown; RESTMAC withdrew its heartbeat.
 func TestFleetRendersTheExample(t *testing.T) {
 	if got := formatFleet(fleetRows(fleetExample(), fleetNow)); got != fleetExampleTable {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, fleetExampleTable)

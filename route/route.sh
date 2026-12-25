@@ -140,7 +140,9 @@ if [[ "$mode" == "auto" && "$fresh" -eq 0 ]]; then
     printf '::notice title=shuntman::no %sheartbeat found; running on %s\n' "$a" "$label"
   else
     newest_age=$((10#$now - newest_epoch))
-    if ((newest_age < 0)); then
+    if ((newest_epoch == 0)); then
+      newest_desc="is asleep or stopped" # it withdrew its heartbeat
+    elif ((newest_age < 0)); then
       newest_desc="is in the future"
     else
       newest_desc="is $(fmt_age "$newest_age") old"

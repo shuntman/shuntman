@@ -20,6 +20,7 @@ import (
 	"github.com/shuntman/shuntman/internal/health"
 	"github.com/shuntman/shuntman/internal/machine"
 	"github.com/shuntman/shuntman/internal/mirror"
+	"github.com/shuntman/shuntman/internal/power"
 	"github.com/shuntman/shuntman/internal/supervisor"
 	"github.com/shuntman/shuntman/internal/vm"
 )
@@ -30,6 +31,7 @@ func realServices() services {
 	return services{
 		newPool:      newRealPool,
 		newForgetter: newRealForgetter,
+		power:        power.Watch,
 		localName:    machine.LocalName,
 		startDeps:    func() (supervisor.Deps, error) { return startDeps(false) },
 		fetchHealth:  fetchHealth,
