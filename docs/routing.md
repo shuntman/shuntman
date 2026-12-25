@@ -126,6 +126,60 @@ runs the action twice in its `route` job, with no extra job:
 A tied job then has `runs-on: ${{ needs.route.outputs.arm64 }}`, and an untied one
 `runs-on: ${{ needs.route.outputs.any }}`.
 
+## Run with no hosted job
+
+The `route` job is hosted. It costs a minute per run, and when GitHub refuses the account's hosted jobs
+over billing it cannot start, so the jobs behind it never run. A workflow can do without it in two ways.
+
+**Name the machines' label.** The jobs run on your machines or wait for one:
+
+```yaml
+jobs:
+  test:
+    runs-on: ${{ vars.CI_RUNS_ON || 'alpha-local' }}
+```
+
+`runs-on: alpha-local` alone does the same; the variable is there to move the jobs without a commit.
+`gh variable set CI_RUNS_ON --body ubuntu-24.04-arm` sends them to hosted runners, and
+`gh variable delete CI_RUNS_ON` brings them back. A job that is already queued keeps its label: cancel
+the run and re-run it.
+
+**Let `runs-on` read the heartbeats.** The jobs go to hosted runners when every machine has said that it
+is asleep or stopped. Name each machine's variable, as `gh variable list` shows it:
+
+```yaml
+jobs:
+  test:
+    runs-on: ${{ (startsWith(vars.SHUNTMAN_HB_EXAMPLEMACBO, '1') || startsWith(vars.SHUNTMAN_HB_EXAMPLEPC, '1')) && 'alpha-local' || 'ubuntu-24.04-arm' }}
+```
+
+A heartbeat starts with the Unix time, so with `1` until 2033, and with `0` once the machine withdrew
+it. This needs shuntman 1.1.0 or newer on every machine: an older pool withdraws nothing.
+
+| | `route` | the label | the heartbeats in `runs-on` |
+|---|---|---|---|
+| Hosted jobs per run | one, then none while a machine is fresh | none | none while a machine is awake |
+| One machine asleep or gone, another awake | the other takes the jobs | the same | the same |
+| Every machine asleep or stopped | `fallback` decides | the jobs wait | hosted |
+| The last machine lost power or its network | hosted, once its heartbeat is 5 minutes old | the jobs wait | the jobs wait: an expression has no clock |
+| Shards from the free machines, and a notice that says why | yes | no | no |
+
+A waiting job fails after 24 hours in the queue. None of the three makes the pool ask GitHub for more.
+A job tied to an architecture uses `alpha-local-arm64` or `alpha-local-amd64` the same way, with only
+the machines of that architecture in the condition.
+
+What is known about a billing block: GitHub's documentation says that
+[usage is blocked](https://docs.github.com/en/billing/concepts/product-billing/github-actions) once the
+included amount is used up without a valid payment method, that a
+[budget](https://docs.github.com/en/billing/concepts/budgets-and-alerts) can stop usage too, and that
+self-hosted runners are free. It does not say in so many words that they keep running. In December 2026, owners of personal accounts reported self-hosted
+jobs running while their hosted jobs were refused
+([one](https://github.com/FelipeMalacarne/gielinor/pull/66),
+[another](https://github.com/PersiaF04/slop-factory/pull/65)). In early 2025, some free organizations
+were [refused self-hosted jobs too](https://github.com/orgs/community/discussions/151956), which GitHub's
+support called a fault. This pool has not been run during a block. During one, the hosted side of the
+second form is refused as well: with every machine asleep, those jobs fail instead of waiting.
+
 ## Use the routing with another runner
 
 The `route` action does not care what serves the local label. For a runner that is not this pool

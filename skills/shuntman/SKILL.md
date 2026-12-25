@@ -32,7 +32,10 @@ If it disagrees with this file, follow the README and tell the user.
 - Do not change Docker's or the system's settings yourself. Tell the user what to change.
 - Do not promise more than the README does. In particular, do not say it is faster or slower than
   GitHub-hosted runners: say that it depends on the machine and the jobs, as the README's FAQ does.
-  Do not say CI keeps running once the account's hosted jobs are blocked.
+  Do not promise that CI keeps running once the account's hosted jobs are blocked: the `route`
+  job is hosted, and the pool has not been run during a block. If GitHub refuses the user's hosted
+  jobs over billing, show them
+  <https://github.com/shuntman/shuntman/blob/main/docs/routing.md#run-with-no-hosted-job>.
 
 ## 0. Check that shuntman fits
 
