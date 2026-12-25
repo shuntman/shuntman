@@ -86,7 +86,7 @@ code gives them nothing they lack. What the variable gives them is routing:
   runner serves that label, which may be another machine than the one you meant.
 - A delay. The pool reads these variables and the machine order in `SHUNTMAN_ORDER`, and leaves
   container jobs to another machine that reports free slots. A forged order, or a forged heartbeat for as
-  long as it is renewed (it counts for 150 seconds), can hold machines back; neither adds a machine or a
+  long as it is renewed (it counts for 240 seconds), can hold machines back; neither adds a machine or a
   repository, nor makes a machine run anything.
 
 `route/heartbeat.sh`, the heartbeat for runners that are not this pool, runs unattended with a token:

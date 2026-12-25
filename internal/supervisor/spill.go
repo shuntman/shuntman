@@ -20,10 +20,13 @@ const (
 	spillEvery = time.Minute
 	// orderEvery is how often the order set on this machine is read.
 	orderEvery = 15 * time.Second
-	// peerMaxAge is how long a heartbeat counts here, in seconds: one period
-	// (heartbeat.Every) and some slack. route's is longer, because it falls
-	// back to a hosted runner, which costs money.
-	peerMaxAge = 150
+	// peerMaxAge is how long a heartbeat counts here, in seconds: longer than an
+	// awake machine's gets, which is the period (heartbeat.Every, 120), the time
+	// to the next read (spillEvery, 60) and a write that timed out and was tried
+	// again (45). It serves only machines that vanish: one that sleeps or stops
+	// withdraws its own. route's is longer, because it falls back to a hosted
+	// runner, which costs money.
+	peerMaxAge = 240
 )
 
 // peer is another machine as its heartbeat for the repository shows it, or this

@@ -38,8 +38,8 @@ func TestOffer(t *testing.T) {
 		{"two_earlier", order.Order{SetMS: 1, Machines: []string{"ALPHA", "DELTA", "BETA"}}, "", append(peers("DELTA", "arm64", 0, 1), peers("ALPHA", "arm64", 0, 1)...), 1, 0, earlier},
 		{"earlier_with_room", first, "", peers("ALPHA", "arm64", 0, 1), 1, 0, earlier},
 		{"earlier_of_the_other_architecture", first, "", peers("ALPHA", "amd64", 0, 1), 1, 0, earlier},
-		{"earlier_150_s_old", first, "", peers("ALPHA", "arm64", 150, 1), 1, 0, earlier},
-		{"earlier_151_s_old", first, "", peers("ALPHA", "arm64", 151, 1), 1, 3, ""},
+		{"earlier_240_s_old", first, "", peers("ALPHA", "arm64", 240, 1), 1, 0, earlier},
+		{"earlier_241_s_old", first, "", peers("ALPHA", "arm64", 241, 1), 1, 3, ""},
 		{"earlier_30_s_ahead", first, "", peers("ALPHA", "arm64", -30, 1), 1, 0, earlier},
 		{"earlier_31_s_ahead", first, "", peers("ALPHA", "arm64", -31, 1), 1, 3, ""},
 		{"earlier_withdrawn", first, "", peers("ALPHA", "arm64", now, 1), 1, 3, ""},
@@ -410,6 +410,36 @@ func TestSpillHeldProjectReportsNoStuckJob(t *testing.T) {
 	}
 }
 
+// An awake machine stays available through the longest its heartbeat gets old
+// here: a beat every 120 seconds (heartbeat.Every, whose package imports this
+// one), read every spillEvery and here just before the next one arrives.
+// Mutation: a peerMaxAge of 150.
+func TestAnAwakeMachineStaysAvailable(t *testing.T) {
+	const every, request = 120, 5
+	h := newHarness(t, 2, 20, "alpha")
+	var first atomic.Int64
+	h.gh.variables = func(string) (map[string]string, error) {
+		now := h.clock.Now().Unix()
+		first.CompareAndSwap(0, now)
+		// At the first read the next beat, 3 seconds old, is still on its way.
+		start := first.Load() - 3 - every
+		beats := (now - request - start) / every
+		return map[string]string{"SHUNTMAN_HB_ALPHA": fmt.Sprintf("%d 2 2 arm64", start+beats*every)}, nil
+	}
+	h.start()
+	h.eventually("a heartbeat almost read again", func() bool {
+		now, seen := h.clock.Now().Unix(), h.sup.Snapshot().Machines
+		if len(seen) == 0 {
+			return false
+		}
+		age := now - seen[0].SeenUnix
+		if !seen[0].Available {
+			t.Fatalf("not available with a heartbeat %d s old", age)
+		}
+		return age >= every+int64(spillEvery/time.Second)-5
+	})
+}
+
 // The status shows the order in force and each machine by its newest heartbeat
 // in any repository; one from the future hides nothing. Mutations: the first
 // repository's heartbeat; no bound on its time.
@@ -420,7 +450,7 @@ func TestSnapshotShowsTheMachines(t *testing.T) {
 	h.gh.variables = func(full string) (map[string]string, error) {
 		if full == alphaRepo {
 			return map[string]string{
-				"SHUNTMAN_HB_EXAMPLEMAC": fmt.Sprintf("%d 2 2 arm64", now-200), "SHUNTMAN_HB_ALPHA": fmt.Sprintf("%d 2 2 arm64", now-200),
+				"SHUNTMAN_HB_EXAMPLEMAC": fmt.Sprintf("%d 2 2 arm64", now-200), "SHUNTMAN_HB_ALPHA": fmt.Sprintf("%d 2 2 arm64", now-250),
 				"SHUNTMAN_HB_GAMMA": "0 4 0 amd64", order.VarName: "1000000000000 ALPHA",
 			}, nil
 		}
@@ -433,7 +463,7 @@ func TestSnapshotShowsTheMachines(t *testing.T) {
 	want := fmt.Sprintf(`{"order":{"set_ms":%d,"machines":["GAMMA","EXAMPLEMAC"]},"machines":[`+
 		`{"machine":"GAMMA","arch":"amd64","available":false,"free":0,"seen_unix":0},`+
 		`{"machine":"EXAMPLEMAC","arch":"arm64","available":true,"free":1,"seen_unix":%d},`+
-		`{"machine":"ALPHA","arch":"arm64","available":false,"free":0,"seen_unix":%d}]}`, now*1000, now, now-200)
+		`{"machine":"ALPHA","arch":"arm64","available":false,"free":0,"seen_unix":%d}]}`, now*1000, now, now-250)
 	var got string
 	h.eventually("both repositories read", func() bool {
 		b, _ := json.Marshal(h.sup.Snapshot().Fleet)
