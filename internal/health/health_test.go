@@ -59,6 +59,7 @@ func TestHealthzWithoutTheTokenIsRedacted(t *testing.T) {
 	snap := sample()
 	snap.Projects = append(snap.Projects, supervisor.ProjectHealth{Repo: "example/unserved", Reason: "invalid marker", Class: "setup", Unserved: true})
 	snap.Fleet = &supervisor.Fleet{Machines: []supervisor.MachineState{{Machine: "OTHERMAC"}}}
+	snap.Unwoken = []supervisor.UnwokenRunner{{Runner: "SURVIVOR"}}
 	snap.Projects[0].NoNewJobs = "OTHERMAC comes first"
 	snap.Projects[0].OrderError = "SECRET_URL refused"
 	snap.Projects[0].Elsewhere = &supervisor.ElsewhereJob{Label: "SECRET_URL"}
@@ -81,7 +82,7 @@ func TestHealthzWithoutTheTokenIsRedacted(t *testing.T) {
 				t.Fatalf("status = %d, want 200: the status code is not a secret", rec.Code)
 			}
 			body := rec.Body.String()
-			for _, leak := range []string{"SECRET_URL", "no CA bundle", "deploy", "actions/runs", "shuntman-job/beta", "example.invalid/alpha", "example/unserved", "OTHERMAC", `"order"`} {
+			for _, leak := range []string{"SECRET_URL", "no CA bundle", "deploy", "actions/runs", "shuntman-job/beta", "example.invalid/alpha", "example/unserved", "OTHERMAC", "SURVIVOR", `"order"`} {
 				if strings.Contains(body, leak) {
 					t.Errorf("the redacted body carries %q: %s", leak, body)
 				}

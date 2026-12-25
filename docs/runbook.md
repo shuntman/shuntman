@@ -503,9 +503,10 @@ Without robosled the jobs run at once, and so they do with one that refuses the 
   without `admits_mib` included, keeps the last value for 60 seconds, then
   falls back to the free slots alone; `shuntman.log` warns when the reads start failing, and
   once an hour while they do.
-- **A stopped or restarted pool.** A drain wakes every parked runner, to run without the budget. A
+- **A stopped or restarted pool.** A drain wakes every parked runner the pool started, to run without
+  the budget. A pool that ends without one (killed, Docker gone, or the login refused) leaves them parked. A
   started pool cancels, by id, the waiting requests a previous pool left under its labels, and wakes
-  each surviving container launched parked, trying until it works; those run without the budget, as every survivor
+  each surviving container launched parked, trying until it works (`shuntman status` names one whose wake failed); those run without the budget, as every survivor
   does. A docker VM is swept at start, so its parked job is lost like a running one.
 - **Uninstall.** Nothing to undo in robosled: the holds end with the pool, and the pool keeps no file in
   robosled's state directory. `./install.sh --uninstall` leaves robosled installed.
@@ -561,7 +562,7 @@ tail -f ~/Library/Logs/shuntman/shuntman.log
 `/healthz` answers 200 while Docker answers and `gh` gives the pool a token, and 503 otherwise,
 with the same JSON body. It answers from the moment the pool binds its address, also while it waits
 for a token. A request without the pool's health token gets the redacted body, which a job can read
-too (see below): `"redacted": true`, each `reason` cut to its `class`, and no `image`, `stuck`,
+too (see below): `"redacted": true`, each `reason` cut to its `class`, and no `image`, `stuck`, `unwoken`,
 `no_new_jobs`, `waiting_elsewhere` or `order_error`, nor a repository listed only for its marker.
 `shuntman status` sends the token; with `curl`, send it yourself:
 
@@ -585,6 +586,7 @@ The fields:
 | `projects` | one entry per project: `repo`, `identity`, `image`, `healthy`, a `reason` and its `class` (`starting`, `draining`, `setup`, `down`, `image`, `preflight`, `vm`, `runners`, or `arch`, which is no fault: the marker's `"arch"` leaves this machine out) when not healthy, `docker_class` on [the docker class](#the-docker-class)'s entry and `not_installed` on such an entry on a Mac without Lima (healthy: it takes no docker jobs), `no_new_jobs`, why a project that is up takes no new job on this machine, absent when it takes one and from the body served without the token (that Docker is down is said by `docker` alone), `waiting_elsewhere` (`label`, `arch`, `seen_s`), a queued job that needs an architecture this machine does not serve, seen at most 10 minutes ago (the pool looks for queued jobs [as described below](#a-job-stays-queued-on-a-free-pool)), `order_error`, why the machine order set on this machine is not known to be published for the repository, absent likewise, `stuck` when a job is queued that GitHub does not offer the pool (see [A job stays queued on a free pool](#a-job-stays-queued-on-a-free-pool)), and `robosled` on an entry with a robosled gate once the class is set up (see [robosled](#robosled)): its `state` (`idle`, `parked`, `held`, or `unbudgeted` while the budget is off, with the `reason`; the `reason` is `hold-lost` while a held runner's hold has ended before the runner), `parked` and `held` (runners parked for robosled and runners admitted), and `unbudgeted` and `last_unbudgeted` (the runners running without the budget and the last reason) |
 | `order` | the latest machine order this pool has seen, `set_ms` (Unix milliseconds) and `machines`; `null` when none was ever set |
 | `machines` | every machine with a heartbeat in a served repository, this one included, in that order: `machine`, `arch`, `available`, `free` slots and `seen_unix`, the heartbeat's time |
+| `unwoken` | the runners an earlier pool left [parked](#robosled) that this one failed to wake so far, `runner` and `repo` (absent while the pool does not serve it); absent when there are none. The wake is tried again until it works. One may already run its job, so cancel the job on GitHub only if no step after `Set up runner` has begun: a parked job waits in that step |
 | `redacted` | `true` on the body served without the token; absent otherwise |
 
 `shuntman status` reads the same endpoint and prints it as text (see [CI went hosted](#ci-went-hosted)).

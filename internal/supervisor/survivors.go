@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/moby/moby/api/types/container"
 
@@ -30,17 +31,18 @@ import (
 type survivor struct {
 	held    bool   // a slot was taken for it
 	project string // its project label; empty for a runner of an older pool
+	parked  bool   // launched parked, and not woken by this pool yet
+	failed  bool   // a wake was tried and did not work
 }
 
 // sweep removes the containers a previous run of this instance left that are
 // not running (created, exited or dead), and only those. A running one is kept
 // as a survivor, with the project its labels name. A running container
-// without a runner name is not one this pool started, and is removed. It
-// returns the names of the survivors launched parked.
-func (s *Supervisor) sweep(ctx context.Context) (parked []string, err error) {
+// without a runner name is not one this pool started, and is removed.
+func (s *Supervisor) sweep(ctx context.Context) error {
 	list, err := s.listContainers(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("sweeping orphaned runner containers: %w", err)
+		return fmt.Errorf("sweeping orphaned runner containers: %w", err)
 	}
 	for _, c := range list {
 		if c.Labels[runner.LabelInstance] != s.instance {
@@ -50,10 +52,7 @@ func (s *Supervisor) sweep(ctx context.Context) (parked []string, err error) {
 		if name != "" && !sweepable(c.State) {
 			// A survivor of an older pool names no project: it counts for
 			// none.
-			s.keepSurvivor(name, c.Labels[runner.LabelProject])
-			if c.Labels[runner.LabelPark] == "1" {
-				parked = append(parked, name)
-			}
+			s.keepSurvivor(name, c.Labels[runner.LabelProject], c.Labels[runner.LabelPark] == "1")
 			continue
 		}
 		rctx, cancel := context.WithTimeout(ctx, callTimeout)
@@ -65,7 +64,7 @@ func (s *Supervisor) sweep(ctx context.Context) (parked []string, err error) {
 		}
 		s.log.Info("removed an orphaned runner container", "runner", name)
 	}
-	return parked, nil
+	return nil
 }
 
 // wakeSurvivor lets a survivor launched parked go: its request went with the
@@ -78,6 +77,11 @@ func (s *Supervisor) wakeSurvivor(ctx context.Context, name string) {
 		call, cancel := context.WithTimeout(ctx, runner.WakeTimeout)
 		err := (runner.ContainerWaker{Docker: s.deps.Docker}).Wake(call, name)
 		cancel()
+		s.mu.Lock()
+		if e := s.survivors[name]; e != nil {
+			e.parked, e.failed = err != nil, err != nil
+		}
+		s.mu.Unlock()
 		if err == nil {
 			s.log.Info("woke a parked runner of the previous run; it runs without the memory budget", "runner", name)
 			return
@@ -105,14 +109,14 @@ func sweepable(st container.ContainerState) bool {
 // keepSurvivor records a running runner of the previous run and holds a slot
 // for it if one is free. With more survivors than slots the rest run without
 // one, and the machine is oversubscribed until enough of them exit.
-func (s *Supervisor) keepSurvivor(name, project string) {
+func (s *Supervisor) keepSurvivor(name, project string, parked bool) {
 	s.mu.Lock()
 	if _, ok := s.survivors[name]; ok {
 		s.mu.Unlock()
 		return
 	}
 	held := s.slots.TryAcquire()
-	s.survivors[name] = &survivor{held: held, project: project}
+	s.survivors[name] = &survivor{held: held, project: project, parked: parked}
 	s.mu.Unlock()
 	if held {
 		s.log.Info("left a runner of the previous run running to finish its job; it holds a slot until it exits", "runner", name)
@@ -174,6 +178,21 @@ func (s *Supervisor) survivorsOf(project string) int {
 		}
 	}
 	return n
+}
+
+// unwoken returns the names of the survivors launched parked that no wake of
+// this pool has reached, sorted.
+func (s *Supervisor) unwoken() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for name, e := range s.survivors {
+		if e.parked {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // survivorNames returns the current survivors' names.
