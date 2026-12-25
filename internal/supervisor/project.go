@@ -86,6 +86,8 @@ type project struct {
 	// jobs reported, and the job IDs already warned about.
 	freeSince, lastQueuedCheck time.Time
 	stuck                      []StuckJob
+	elsewhere                  ElsewhereJob // as seen at lookedAt
+	lookedAt                   time.Time
 	warned                     map[int64]bool
 
 	// privateAt is when GitHub last answered that the repository is private
@@ -1122,6 +1124,7 @@ func (pr *project) health() ProjectHealth {
 		h.Healthy = true
 	}
 	h.Stuck, h.OrderError = slices.Clone(pr.stuck), pr.orderErr
+	elsewhere, age := pr.elsewhere, pr.s.deps.Clock.Now().Sub(pr.lookedAt)
 	gate := pr.gate
 	pr.mu.Unlock()
 	if gate != nil {
@@ -1141,6 +1144,11 @@ func (pr *project) health() ProjectHealth {
 			if n, _ := st.newJobs(); n > 0 && h.NoNewJobs != "" {
 				h.NoNewJobs += "; jobs tied to " + st.arch + " still come here"
 			}
+		}
+		// Said of a free machine only, and of a look no older than two polls.
+		if h.NoNewJobs == "" && elsewhere.Label != "" && !pr.docker && age <= 2*queuedPoll {
+			elsewhere.SeenS = int(age / time.Second)
+			h.Elsewhere = &elsewhere
 		}
 	}
 	return h

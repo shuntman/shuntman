@@ -4,7 +4,10 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/shuntman/shuntman/internal/machine"
 )
 
 // The queued-job watch reports, and only reports, a job GitHub keeps queued
@@ -12,7 +15,8 @@ import (
 // queuedAfter both it was queued and the pool had a free slot, within the cap
 // on jobs, while the project had no runner starting or idle. GitHub then does
 // not offer the job to the pool (seen after a revoked request was reissued and
-// never counted again). Nothing is cancelled or re-run.
+// never counted again). It also notes a job for another architecture
+// (ElsewhereJob). Nothing is cancelled or re-run.
 const (
 	// queuedAfter is twice GitHub's 5-minute window for an unacquired
 	// request.
@@ -30,6 +34,13 @@ type StuckJob struct {
 	RunURL  string `json:"run_url"`
 	Job     string `json:"job"`
 	QueuedS int    `json:"queued_s"`
+}
+
+// ElsewhereJob is a queued job tied to an architecture this machine has not.
+type ElsewhereJob struct {
+	Label string `json:"label"`
+	Arch  string `json:"arch"`
+	SeenS int    `json:"seen_s"` // how long ago the watch saw it queued
 }
 
 // watchQueued runs the queued-job watch until ctx ends.
@@ -68,7 +79,7 @@ func (s *Supervisor) checkQueued(ctx context.Context, pr *project) {
 		labels = append(labels, st.labels...)
 	}
 	if free == 0 || !ready {
-		pr.freeSince, pr.stuck, pr.warned = time.Time{}, nil, nil
+		pr.freeSince, pr.stuck, pr.warned, pr.elsewhere = time.Time{}, nil, nil, ElsewhereJob{}
 		pr.mu.Unlock()
 		return
 	}
@@ -93,6 +104,7 @@ func (s *Supervisor) checkQueued(ctx context.Context, pr *project) {
 		return
 	}
 	var stuck []StuckJob
+	var elsewhere ElsewhereJob
 	warned := map[int64]bool{}
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
@@ -101,6 +113,13 @@ func (s *Supervisor) checkQueued(ctx context.Context, pr *project) {
 	}
 	for _, j := range jobs {
 		if !slices.ContainsFunc(j.Labels, func(l string) bool { return slices.Contains(labels, l) }) {
+			for _, l := range j.Labels {
+				tied, _ := strings.CutPrefix(l, pr.identity+"-local-")
+				arch, _, _ := strings.Cut(tied, "-") // a machine's name can follow
+				if tied != l && machine.ValidArch(arch) && arch != s.arch {
+					elsewhere = ElsewhereJob{Label: l, Arch: arch}
+				}
+			}
 			continue
 		}
 		if now.Sub(later(j.Created, since)) < queuedAfter {
@@ -114,7 +133,7 @@ func (s *Supervisor) checkQueued(ctx context.Context, pr *project) {
 				slog.String("run", j.RunURL), slog.String("job", j.Name), slog.Int("queued_s", queued))
 		}
 	}
-	pr.stuck, pr.warned = stuck, warned
+	pr.stuck, pr.warned, pr.elsewhere, pr.lookedAt = stuck, warned, elsewhere, now
 }
 
 // later is the later of a and b.

@@ -166,6 +166,9 @@ func formatStatus(s supervisor.Snapshot, goos string) string {
 		if p.OrderError != "" {
 			fmt.Fprintf(&b, "    %s\n", clean(p.OrderError))
 		}
+		if e := p.Elsewhere; e != nil && s.Docker {
+			fmt.Fprintf(&b, "    this machine is free; a job that was waiting %s ago needs %s (%s)\n", time.Duration(e.SeenS)*time.Second, clean(e.Arch), clean(e.Label))
+		}
 		for _, j := range p.Stuck {
 			fmt.Fprintf(&b, "    queued %s: %s %s\n", time.Duration(j.QueuedS)*time.Second, clean(j.Job), clean(j.RunURL))
 		}

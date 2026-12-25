@@ -112,3 +112,38 @@ func TestQueuedJobWithNoFreeSlotIsNotReported(t *testing.T) {
 		t.Fatalf("GitHub asked %d times with every slot busy, want none", got)
 	}
 }
+
+// A free machine names the architecture that a queued job of the repository
+// needs and this machine has not, with the age of that look, until the look is
+// stale; not a job for its own architecture, nor while it takes none itself.
+// Mutations: any label; a look that never ages; the note beside a reason.
+func TestQueuedJobForAnotherArchitectureIsShown(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	queued := func(labels ...string) {
+		var jobs []github.QueuedJob
+		for i, l := range labels {
+			jobs = append(jobs, github.QueuedJob{RunURL: stuckRun, ID: int64(i), Name: "tied", Labels: []string{l}, Created: h.clock.Now()})
+		}
+		h.gh.setQueued(alphaRepo, jobs...)
+	}
+	queued("alpha-local-amd64", "alpha-local-arm64-othermac", "alpha-local-gpu")
+	h.start()
+	seen := func() *ElsewhereJob { p, _ := h.health(alphaRepo); return p.Elsewhere }
+	h.eventually("the job for the other architecture", func() bool { return seen() != nil })
+	h.eventually("a look that ages", func() bool { e := seen(); return e != nil && e.SeenS >= 60 })
+	if e := seen(); e == nil || e.Label != "alpha-local-amd64" || e.Arch != "amd64" {
+		t.Fatalf("Elsewhere = %+v, want the amd64 job", e)
+	}
+	h.sup.SetAwake(false)
+	if p, _ := h.health(alphaRepo); p.Elsewhere != nil || p.NoNewJobs == "" {
+		t.Fatalf("asleep: %+v, want its own reason alone", p)
+	}
+	h.sup.SetAwake(true)
+	h.eventually("seen again", func() bool { return seen() != nil })
+	h.gh.edit(func() { h.gh.queuedErr = errors.New("github: server error") })
+	h.eventually("a stale look dropped", func() bool { return seen() == nil })
+	h.gh.edit(func() { h.gh.queuedErr = nil })
+	h.eventually("seen again", func() bool { return seen() != nil })
+	queued("alpha-local-arm64-othermac")
+	h.eventually("gone once it no longer waits", func() bool { return seen() == nil })
+}

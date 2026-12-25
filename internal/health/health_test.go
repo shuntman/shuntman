@@ -61,6 +61,7 @@ func TestHealthzWithoutTheTokenIsRedacted(t *testing.T) {
 	snap.Fleet = &supervisor.Fleet{Machines: []supervisor.MachineState{{Machine: "OTHERMAC"}}}
 	snap.Projects[0].NoNewJobs = "OTHERMAC comes first"
 	snap.Projects[0].OrderError = "SECRET_URL refused"
+	snap.Projects[0].Elsewhere = &supervisor.ElsewhereJob{Label: "SECRET_URL"}
 	h := handler(func() supervisor.Snapshot { return snap })
 	if body := getWith(t, h, http.MethodGet, "/healthz", "Bearer "+testToken).Body.String(); !strings.Contains(body, "example/unserved") || !strings.Contains(body, `"no_new_jobs":"OTHERMAC comes first"`) || !strings.Contains(body, `"order":null,"machines":[{"machine":"OTHERMAC"`) {
 		t.Fatalf("the full body lacks the repository that is not served, or the machines: %s", body)

@@ -407,7 +407,8 @@ architecture, has a free slot and a heartbeat at most 150 seconds old; with
 has room, with an order or without. Jobs tied to an architecture wait only for machines of that architecture.
 Without an order, every fresh machine takes jobs as it can. The docker class is never held back.
 `shuntman status` on a machine that takes no new job says why, such as
-`healthy, takes no new job: ALPHA comes before this machine in the order and has room`.
+`healthy, takes no new job: ALPHA comes before this machine in the order and has room`. On a
+free machine it names a waiting job that needs another architecture.
 
 ### What happens when no machine is awake
 

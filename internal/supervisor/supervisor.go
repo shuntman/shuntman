@@ -318,7 +318,7 @@ type Snapshot struct {
 	*Fleet
 	// Redacted is set on the body /healthz serves without the pool's token:
 	// each reason is cut to its Class, and images, stuck jobs, NoNewJobs and
-	// OrderError are left out.
+	// Elsewhere are left out, and OrderError too.
 	Redacted bool `json:"redacted,omitempty"`
 }
 
@@ -354,6 +354,9 @@ type ProjectHealth struct {
 	// repository, where every machine reads it. The health body without the token
 	// leaves it out.
 	OrderError string `json:"order_error,omitempty"`
+	// Elsewhere is a queued job only a machine of another architecture can take,
+	// while this one is free; absent when none was seen lately.
+	Elsewhere *ElsewhereJob `json:"waiting_elsewhere,omitempty"`
 	// Robosled is the entry's robosled gate (internal/admit); absent on the
 	// container class without robosled, and before the class is set up.
 	Robosled *admit.Health `json:"robosled,omitempty"`
