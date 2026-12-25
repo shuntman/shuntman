@@ -69,6 +69,23 @@ func TestStatusSaysWhyNoNewJobIsTaken(t *testing.T) {
 	}
 }
 
+// Each line is true beside the header. Mutations: a bare "healthy" while Docker is
+// down; "unhealthy" for a repository that is not for this machine.
+func TestStatusOfAnIdleMachine(t *testing.T) {
+	snap := statusFixture()
+	snap.Docker = false
+	snap.Projects = []supervisor.ProjectHealth{
+		{Repo: "example/a", Healthy: true},
+		{Repo: "example/b", Class: "arch", Reason: "its marker lists arm64, and this machine is amd64"},
+	}
+	svc, _ := statusServices(http.StatusServiceUnavailable, snap, nil)
+	const want = "  example/a  healthy, but no job starts while Docker is down\n" +
+		"  example/b  not served here: its marker lists arm64, and this machine is amd64\n"
+	if _, stdout, _ := do(t, svc, "status"); !strings.HasSuffix(stdout, want) {
+		t.Fatalf("stdout:\n%s\nwant:\n%s", stdout, want)
+	}
+}
+
 func TestStatusPrintsProjects(t *testing.T) {
 	var asked string
 	svc, _ := statusServices(http.StatusOK, statusFixture(), &asked)

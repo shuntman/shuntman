@@ -1133,7 +1133,8 @@ func (pr *project) health() ProjectHealth {
 			h.Reason = fmt.Sprintf("%d runners in a row went away without starting a job: the image or the runner is broken; this clears on the next job or passed preflight", n)
 		}
 	}
-	if h.Healthy && !h.NotInstalled {
+	// With a failed image or preflight the runners go on with the older one.
+	if (h.Healthy && !h.NotInstalled) || h.Class == "image" || h.Class == "preflight" {
 		_, h.NoNewJobs = pr.sets[0].newJobs()
 		for _, st := range pr.sets[1:] {
 			if n, _ := st.newJobs(); n > 0 && h.NoNewJobs != "" {

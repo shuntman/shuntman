@@ -25,7 +25,7 @@ func TestOffer(t *testing.T) {
 	peers := func(name, arch string, age int64, free int) []peer {
 		return []peer{{machine: "BETA", arch: "arm64", epoch: now, free: 3}, {machine: name, arch: arch, epoch: now - age, free: free}}
 	}
-	const earlier, memory = "ALPHA comes first in the machine order and has room", "no memory for one here, and another machine has room"
+	const earlier, memory = "ALPHA comes before this machine in the order and has room", "robosled has no room for one now, and another machine has room"
 	for _, c := range []struct {
 		name  string
 		order order.Order
@@ -59,13 +59,11 @@ func TestOffer(t *testing.T) {
 			t.Errorf("%s: %d new jobs, %q; want %d, %q", c.name, got, why, c.want, c.why)
 		}
 	}
-	if got, why := offer(first, "BETA", "", peers("ALPHA", "arm64", 0, 1), 0, 0, now); got != 0 || why != "no slot is free" {
-		t.Errorf("no free slot: %d new jobs, %q", got, why)
-	}
 }
 
 // A healthy repository that leaves its jobs to another machine says so, and
 // that it still takes the jobs only it can run. A free machine says nothing.
+// A failed image build, with the runners on the older image, hides neither.
 // Mutation: the reason of every scale set but the first.
 func TestHealthSaysWhyNoNewJobIsTaken(t *testing.T) {
 	h := spillHarness(t, 1000, "ALPHA", "EXAMPLEMAC")
@@ -75,7 +73,7 @@ func TestHealthSaysWhyNoNewJobIsTaken(t *testing.T) {
 		return map[string]string{"SHUNTMAN_HB_ALPHA": strings.Replace(beat.Load().(string), "now", fmt.Sprint(h.clock.Now().Unix()), 1)}, nil
 	}
 	h.start()
-	const held = "ALPHA comes first in the machine order and has room"
+	const held = "ALPHA comes before this machine in the order and has room"
 	for _, c := range []struct{ beat, want string }{
 		{"0 2 0 arm64", ""}, {"now 2 2 arm64", held}, {"now 2 2 amd64", held + "; jobs tied to arm64 still come here"}, {"now 2 0 arm64", ""},
 	} {
@@ -85,6 +83,17 @@ func TestHealthSaysWhyNoNewJobIsTaken(t *testing.T) {
 			return p.Healthy && p.NoNewJobs == c.want
 		})
 	}
+	beat.Store("now 2 2 arm64")
+	h.sup.mu.Lock()
+	pr := h.sup.projects[alphaRepo]
+	h.sup.mu.Unlock()
+	h.eventually("the image's fault and the order", func() bool {
+		pr.mu.Lock()
+		pr.imgErr = "boom" // the next discovery pass clears it
+		pr.mu.Unlock()
+		p, _ := h.health(alphaRepo)
+		return p.Class == "image" && p.NoNewJobs == held
+	})
 }
 
 // spillHarness serves alpha on EXAMPLEMAC with two slots; machines, if any, is

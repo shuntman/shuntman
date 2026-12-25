@@ -1033,8 +1033,9 @@ func (h *harness) linesWith(substr string) []string {
 const archLine = "not served here: the marker's arch lists arm64"
 
 // A marker whose "arch" leaves this machine out starts no project of either
-// class: no image, no scale set, no health entry. It logs one Info line
-// however many passes see it.
+// class: no image, no scale set. Its health entry says so and is not healthy,
+// or the heartbeat would send it jobs. It logs one Info line however many
+// passes see it.
 func TestExcludedArchitectureServesNothing(t *testing.T) {
 	for name, docker := range map[string]bool{"container class": false, "docker class": true} {
 		t.Run(name, func(t *testing.T) {
@@ -1048,8 +1049,9 @@ func TestExcludedArchitectureServesNothing(t *testing.T) {
 			h.gh.repos[alphaRepo].marker = withArch(m, "arm64")
 			h.start()
 			h.eventually("two more discovery passes", func() bool { return h.gh.listings() >= 3 })
-			if _, ok := h.health(alphaRepo); ok {
-				t.Fatal("shuntman status lists a repository its marker keeps off this machine")
+			ps := h.sup.Snapshot().Projects
+			if len(ps) != 1 || ps[0].Healthy || !ps[0].Unserved || ps[0].Class != "arch" || ps[0].Reason != "its marker lists arm64, and this machine is amd64" {
+				t.Fatalf("health %+v, want one entry that says why", ps)
 			}
 			h.mu.Lock()
 			checked := slices.Clone(h.checked)
@@ -1091,10 +1093,19 @@ func TestMarkerArchitectureChangeDrainsAndStarts(t *testing.T) {
 	h.start()
 	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
 	h.gh.edit(func() { h.gh.repos[alphaRepo].marker = withArch(marker(), "amd64") })
-	h.eventually("alpha drained", func() bool { _, ok := h.health(alphaRepo); return !ok && h.actions.ScaleSet(alphaSet) == nil })
+	h.eventually("alpha drained", func() bool {
+		p, ok := h.health(alphaRepo)
+		return ok && p.Class == "arch" && h.actions.ScaleSet(alphaSet) == nil
+	})
 	if !h.logged("not served here: the marker's arch lists amd64") {
 		t.Fatal("the exclusion is not logged")
 	}
+	h.gh.edit(func() { h.gh.repos[alphaRepo].recheckErr = errors.New("github: server error") })
+	h.eventually("two failed passes", func() bool { return len(h.linesWith("the visibility re-check failed")) >= 2 })
+	if p, _ := h.health(alphaRepo); p.Class != "arch" {
+		t.Fatalf("while the re-check fails: %+v, want the exclusion still", p)
+	}
+	h.gh.edit(func() { h.gh.repos[alphaRepo].recheckErr = nil })
 	h.gh.edit(func() { h.gh.repos[alphaRepo].marker = marker() })
 	h.eventually("alpha served again", func() bool { return h.healthy(alphaRepo) })
 }

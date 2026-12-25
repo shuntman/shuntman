@@ -60,11 +60,10 @@ func (p peer) available(now int64) bool {
 //     for as long as one local command waits for memory.
 //
 // With arch, for the jobs tied to it, only that architecture's machines count.
-// why says in words for the owner why it is none; it is empty otherwise.
+// why says in words for the owner why it is none of slots, at least one; it is
+// empty otherwise. robosled says no more than that it has no room: a command that
+// waits for it or a quiet one makes it 0 with memory free.
 func offer(o order.Order, self, arch string, peers []peer, room, slots int, now int64) (n int, why string) {
-	if slots == 0 {
-		return 0, "no slot is free"
-	}
 	n = slots
 	first := ""
 	for _, p := range peers {
@@ -80,9 +79,9 @@ func offer(o order.Order, self, arch string, peers []peer, room, slots int, now 
 	}
 	switch {
 	case first != "":
-		return 0, first + " comes first in the machine order and has room"
+		return 0, first + " comes before this machine in the order and has room"
 	case n == 0:
-		return 0, "no memory for one here, and another machine has room"
+		return 0, "robosled has no room for one now, and another machine has room"
 	}
 	return n, ""
 }

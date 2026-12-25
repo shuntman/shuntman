@@ -329,10 +329,11 @@ type ProjectHealth struct {
 	Image    string `json:"image"`
 	Reason   string `json:"reason"`
 	// Class is the kind of Reason, one of a fixed set: starting, draining,
-	// setup, down, image, preflight, vm, runners. Empty while healthy.
+	// setup, down, image, preflight, vm, runners, arch. Empty while healthy.
+	// arch is no fault: the marker leaves this machine out.
 	Class   string `json:"class,omitempty"`
 	Healthy bool   `json:"healthy"`
-	// NoNewJobs is why a healthy project takes no new job now; absent when it
+	// NoNewJobs is why a project that is up takes no new job now; absent when it
 	// takes one. It can name another machine: the health body without the token
 	// leaves it out.
 	NoNewJobs string `json:"no_new_jobs,omitempty"`
@@ -342,8 +343,8 @@ type ProjectHealth struct {
 	// NotInstalled marks a docker-class entry on a Mac without limactl: it
 	// serves no docker jobs, and that is no fault (Healthy stays true).
 	NotInstalled bool `json:"not_installed,omitempty"`
-	// Unserved marks a repository listed only for its malformed marker. The
-	// health body without the token leaves it out.
+	// Unserved marks a repository listed only for its marker, malformed or for
+	// other machines. The health body without the token leaves it out.
 	Unserved bool `json:"-"`
 	// Stuck is the jobs the queued-job watch reports (queued.go); absent
 	// when there are none.
@@ -421,6 +422,9 @@ type Supervisor struct {
 	public map[string]ProjectHealth
 	// invalid is the last discovery's malformed markers, by repository.
 	invalid map[string]error
+	// excluded says why, by repository, for those whose marker leaves this
+	// machine's architecture out.
+	excluded map[string]string
 	// survivors are the runners of a previous run still running at start, by
 	// runner name (survivors.go).
 	survivors map[string]*survivor
@@ -874,7 +878,7 @@ func (s *Supervisor) discover(ctx, life context.Context) bool {
 	s.mu.Lock()
 	arch := s.arch
 	s.mu.Unlock()
-	admitted := res.Projects[:0:0]
+	admitted, excluded := res.Projects[:0:0], map[string]string{}
 	for _, p := range res.Projects {
 		// The marker's "arch" keeps a repository off the machines of other
 		// architectures: a project it does not admit stays out, so a running
@@ -883,6 +887,7 @@ func (s *Supervisor) discover(ctx, life context.Context) bool {
 			if s.firstNotServed(p.Repo + "\x00arch") { // once per run, apart from the docker class's line
 				s.log.Info("not served here: the marker's arch lists "+strings.Join(p.Marker.Arch, ", "), "repo", p.Repo)
 			}
+			excluded[p.Repo] = "its marker lists " + strings.Join(p.Marker.Arch, ", ") + ", and this machine is " + arch
 			continue
 		}
 		admitted = append(admitted, p)
@@ -895,6 +900,12 @@ func (s *Supervisor) discover(ctx, life context.Context) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.invalid = res.Invalid
+	for repo, why := range s.excluded {
+		if res.Errored[repo] != nil {
+			excluded[repo] = why
+		}
+	}
+	s.excluded = excluded
 	for key, pr := range s.projects {
 		if want[key] || res.Errored[pr.repo] != nil || pr.isDraining() {
 			continue
@@ -1109,6 +1120,11 @@ func (s *Supervisor) Snapshot() Snapshot {
 	for _, repo := range slices.Sorted(maps.Keys(s.invalid)) {
 		if s.projects[repo] == nil { // else it still drains, and says so
 			gone = append(gone, ProjectHealth{Repo: repo, Reason: fmt.Sprintf("invalid marker: %.300s", s.invalid[repo]), Class: "setup", Unserved: true})
+		}
+	}
+	for _, repo := range slices.Sorted(maps.Keys(s.excluded)) {
+		if s.projects[repo] == nil {
+			gone = append(gone, ProjectHealth{Repo: repo, Reason: s.excluded[repo], Class: "arch", Unserved: true})
 		}
 	}
 	s.mu.Unlock()
