@@ -1100,8 +1100,9 @@ func TestMarkerArchitectureChangeDrainsAndStarts(t *testing.T) {
 }
 
 // A repository whose marker is malformed is not served, and the snapshot says
-// so with the value at fault, until the marker is mended. Mutation: dropping
-// the entry leaves the reason to the log alone. A huge value is cut, since
+// so with the value at fault, until the marker is mended, also while GitHub
+// fails for it. Mutations: dropping the entry leaves the reason to the log
+// alone; taking every pass's list as it is. A huge value is cut, since
 // shuntman status reads 1 MiB for the whole pool.
 func TestMalformedMarkerIsShown(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
@@ -1115,7 +1116,13 @@ func TestMalformedMarkerIsShown(t *testing.T) {
 	if h.actions.ScaleSet(alphaSet) != nil {
 		t.Fatal("a repository with a malformed marker is served")
 	}
+	h.gh.edit(func() { h.gh.repos[alphaRepo].recheckErr = errors.New("github: server error") })
+	h.eventually("two failed passes", func() bool { return len(h.linesWith("the visibility re-check failed")) >= 2 })
+	if p, ok := h.health(alphaRepo); !ok || !strings.Contains(p.Reason, "invalid marker") {
+		t.Fatalf("while the re-check fails: %+v, want the marker's fault still", p)
+	}
 	h.gh.edit(func() {
+		h.gh.repos[alphaRepo].recheckErr = nil
 		h.gh.repos[alphaRepo].marker = strings.Replace(good, `{`, `{"arch":["`+strings.Repeat("a", 1<<20)+`"],`, 1)
 	})
 	h.eventually("a huge value cut", func() bool {

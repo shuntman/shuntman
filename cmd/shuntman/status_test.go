@@ -69,6 +69,17 @@ func TestStatusSaysWhyNoNewJobIsTaken(t *testing.T) {
 	}
 }
 
+// Mutation: leaving the order that nobody follows to the log.
+func TestStatusSaysThatTheOrderIsNotPublished(t *testing.T) {
+	snap := statusFixture()
+	snap.Projects[0].OrderError = "HTTP 403\n"
+	svc, _ := statusServices(http.StatusOK, snap, nil)
+	const want = "  example/DNA         healthy\n    machine order not published, so no machine follows it here: HTTP 403\\u000a\n"
+	if _, stdout, _ := do(t, svc, "status"); !strings.Contains(stdout, want) {
+		t.Fatalf("stdout:\n%s\nwant:\n%s", stdout, want)
+	}
+}
+
 func TestStatusPrintsProjects(t *testing.T) {
 	var asked string
 	svc, _ := statusServices(http.StatusOK, statusFixture(), &asked)

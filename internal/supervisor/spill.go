@@ -7,6 +7,7 @@ import (
 
 	"github.com/shuntman/shuntman/internal/machine"
 	"github.com/shuntman/shuntman/internal/order"
+	"github.com/shuntman/shuntman/internal/runner"
 )
 
 // The spillover gate decides how many new container jobs of a repository this
@@ -95,12 +96,13 @@ func offer(o order.Order, self, arch string, peers []peer, room, slots int, now 
 func (pr *project) spill() {
 	s := pr.s
 	failing := false
+	var unpublished runner.FailureLog
 	var tried int64
 	for n := 0; ; n++ {
 		mine := s.ownOrder()
 		if n%int(spillEvery/orderEvery) == 0 || mine.SetMS > tried {
 			tried = mine.SetMS
-			o := pr.order // only this goroutine writes it
+			o, why := pr.order, pr.orderErr // only this goroutine writes them
 			ctx, cancel := context.WithTimeout(pr.ctx, callTimeout)
 			vars, err := s.deps.GitHub.Variables(ctx, pr.repo)
 			if (err != nil) != failing && pr.ctx.Err() == nil {
@@ -111,19 +113,29 @@ func (pr *project) spill() {
 					pr.log.Info("reading the repository's variables again")
 				}
 			}
+			if err != nil && mine.SetMS > o.SetMS {
+				why = err.Error()
+			}
 			if err == nil {
 				o = order.ParseVar(vars[order.VarName], s.deps.Clock.Now())
+				why = ""
 				if mine.SetMS > o.SetMS {
 					if err := s.deps.GitHub.SetVariable(ctx, pr.repo, order.VarName, mine.Var()); err != nil {
-						pr.log.Warn("publishing the machine order failed; keeping the repository's and trying again", "error", err.Error())
+						why = err.Error()
+						if unpublished.Failed(s.deps.Clock.Now()) {
+							pr.log.Warn("publishing the machine order failed; keeping the repository's and trying again", "error", why)
+						}
 					} else {
 						o = mine
 					}
 				}
+				if why == "" && unpublished.Recovered() {
+					pr.log.Info("the machine order set here is published, or a later one is in its place")
+				}
 			}
 			cancel()
 			pr.mu.Lock()
-			pr.peers, pr.order = peersOf(vars), o
+			pr.peers, pr.order, pr.orderErr = peersOf(vars), o, why
 			pr.mu.Unlock()
 			s.requestCapacity()
 		}

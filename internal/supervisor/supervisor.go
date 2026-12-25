@@ -317,7 +317,8 @@ type Snapshot struct {
 	// it out.
 	*Fleet
 	// Redacted is set on the body /healthz serves without the pool's token:
-	// each reason is cut to its Class, and images, stuck jobs and NoNewJobs are left out.
+	// each reason is cut to its Class, and images, stuck jobs, NoNewJobs and
+	// OrderError are left out.
 	Redacted bool `json:"redacted,omitempty"`
 }
 
@@ -348,6 +349,10 @@ type ProjectHealth struct {
 	// Stuck is the jobs the queued-job watch reports (queued.go); absent
 	// when there are none.
 	Stuck []StuckJob `json:"stuck,omitempty"`
+	// OrderError is why the machine order set here is not in the repository,
+	// where every machine reads it: nobody follows it there. The health body
+	// without the token leaves it out.
+	OrderError string `json:"order_error,omitempty"`
 	// Robosled is the entry's robosled gate (internal/admit); absent on the
 	// container class without robosled, and before the class is set up.
 	Robosled *admit.Health `json:"robosled,omitempty"`
@@ -894,6 +899,12 @@ func (s *Supervisor) discover(ctx, life context.Context) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// An errored repository keeps its entry, as a project of it stays.
+	for repo, err := range s.invalid {
+		if res.Errored[repo] != nil {
+			res.Invalid[repo] = err
+		}
+	}
 	s.invalid = res.Invalid
 	for key, pr := range s.projects {
 		if want[key] || res.Errored[pr.repo] != nil || pr.isDraining() {

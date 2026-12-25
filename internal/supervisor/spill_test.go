@@ -257,8 +257,9 @@ func TestTiedJobsFollowTheRepositoryServedAgain(t *testing.T) {
 }
 
 // An order that cannot be published is not followed here either: two machines
-// on different orders could each leave a job to the other. Mutation: following
-// it before it is out.
+// on different orders could each leave a job to the other. The health says why,
+// and the log once, until it is out. Mutations: following it before it is out;
+// a warning for every attempt; a reason that stays.
 func TestSpillFollowsAnOrderOnceItIsOut(t *testing.T) {
 	h := spillHarness(t, 1000, "ALPHA", "EXAMPLEMAC")
 	h.gh.variables = h.alphaHasRoom
@@ -268,6 +269,15 @@ func TestSpillFollowsAnOrderOnceItIsOut(t *testing.T) {
 	if c := h.actions.Capacity(alphaSet); c != "2" {
 		t.Fatalf("advertises %s by an order no other machine has, want 2", c)
 	}
+	if p, _ := h.health(alphaRepo); !p.Healthy || p.OrderError != "github: server error" {
+		t.Fatalf("health %+v, want healthy with the reason", p)
+	}
+	if l := h.linesWith("publishing the machine order failed"); len(l) != 1 {
+		t.Fatalf("%d warnings for %d attempts, want 1", len(l), len(h.gh.sets()))
+	}
+	h.gh.edit(func() { h.gh.setErr = nil })
+	h.advertises(alphaSet, "0")
+	h.eventually("no reason left", func() bool { p, _ := h.health(alphaRepo); return p.OrderError == "" })
 }
 
 // A failed read holds nothing back, and waits for the next minute. Mutation:
@@ -288,6 +298,7 @@ func TestSpillReadErrorFallsOpen(t *testing.T) {
 	h.advertises(alphaSet, "2")
 	h.setOrder("ALPHA", "EXAMPLEMAC")
 	n0, began := h.gh.reads(alphaRepo), h.clock.Now()
+	h.eventually("the new order is not out", func() bool { p, _ := h.health(alphaRepo); return p.OrderError == "github: server error" })
 	h.eventually("six more reads", func() bool { return h.gh.reads(alphaRepo) >= n0+6 })
 	if took := h.clock.Now().Sub(began); took < 4*spillEvery {
 		t.Fatalf("six reads in %v, want one a minute beside the new order's", took)

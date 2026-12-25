@@ -157,6 +157,9 @@ func formatStatus(s supervisor.Snapshot, goos string) string {
 		if p.Robosled != nil {
 			fmt.Fprintf(&b, "    robosled: %s\n", robosledLine(*p.Robosled))
 		}
+		if p.OrderError != "" {
+			fmt.Fprintf(&b, "    machine order not published, so no machine follows it here: %s\n", clean(p.OrderError))
+		}
 		for _, j := range p.Stuck {
 			fmt.Fprintf(&b, "    queued %s: %s %s\n", time.Duration(j.QueuedS)*time.Second, clean(j.Job), clean(j.RunURL))
 		}
