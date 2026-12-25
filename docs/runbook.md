@@ -505,7 +505,7 @@ Without robosled the jobs run at once, and so they do with one that refuses the 
   once an hour while they do.
 - **A stopped or restarted pool.** A drain wakes every parked runner, to run without the budget. A
   started pool cancels, by id, the waiting requests a previous pool left under its labels, and wakes
-  each surviving container launched parked, once; those run without the budget, as every survivor
+  each surviving container launched parked, trying until it works; those run without the budget, as every survivor
   does. A docker VM is swept at start, so its parked job is lost like a running one.
 - **Uninstall.** Nothing to undo in robosled: the holds end with the pool, and the pool keeps no file in
   robosled's state directory. `./install.sh --uninstall` leaves robosled installed.

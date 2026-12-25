@@ -35,11 +35,12 @@ type survivor struct {
 // sweep removes the containers a previous run of this instance left that are
 // not running (created, exited or dead), and only those. A running one is kept
 // as a survivor, with the project its labels name. A running container
-// without a runner name is not one this pool started, and is removed.
-func (s *Supervisor) sweep(ctx context.Context) error {
+// without a runner name is not one this pool started, and is removed. It
+// returns the names of the survivors launched parked.
+func (s *Supervisor) sweep(ctx context.Context) (parked []string, err error) {
 	list, err := s.listContainers(ctx)
 	if err != nil {
-		return fmt.Errorf("sweeping orphaned runner containers: %w", err)
+		return nil, fmt.Errorf("sweeping orphaned runner containers: %w", err)
 	}
 	for _, c := range list {
 		if c.Labels[runner.LabelInstance] != s.instance {
@@ -51,7 +52,7 @@ func (s *Supervisor) sweep(ctx context.Context) error {
 			// none.
 			s.keepSurvivor(name, c.Labels[runner.LabelProject])
 			if c.Labels[runner.LabelPark] == "1" {
-				s.wakeSurvivor(ctx, c.ID, name)
+				parked = append(parked, name)
 			}
 			continue
 		}
@@ -64,19 +65,32 @@ func (s *Supervisor) sweep(ctx context.Context) error {
 		}
 		s.log.Info("removed an orphaned runner container", "runner", name)
 	}
-	return nil
+	return parked, nil
 }
 
-// wakeSurvivor lets a survivor launched parked go, once, without a retry: its
-// request went with the previous pool, so it runs without the budget.
-func (s *Supervisor) wakeSurvivor(ctx context.Context, id, name string) {
-	ctx, cancel := context.WithTimeout(ctx, runner.WakeTimeout)
-	defer cancel()
-	if err := (runner.ContainerWaker{Docker: s.deps.Docker}).Wake(ctx, id); err != nil {
-		s.log.Warn("waking a parked runner of the previous run", "runner", name, "error", err.Error())
-		return
+// wakeSurvivor lets a survivor launched parked go: its request went with the
+// previous pool, so it runs without the budget. A failed wake is retried until
+// one succeeds or the survivor ends. The survivor is never stopped for it: the
+// previous pool may have woken it, and then it runs its job.
+func (s *Supervisor) wakeSurvivor(ctx context.Context, name string) {
+	var failures runner.FailureLog
+	for s.survivorNames()[name] {
+		call, cancel := context.WithTimeout(ctx, runner.WakeTimeout)
+		err := (runner.ContainerWaker{Docker: s.deps.Docker}).Wake(call, name)
+		cancel()
+		if err == nil {
+			s.log.Info("woke a parked runner of the previous run; it runs without the memory budget", "runner", name)
+			return
+		}
+		if ctx.Err() == nil && failures.Failed(s.deps.Clock.Now()) {
+			s.log.Warn("waking a parked runner of the previous run; retrying until it succeeds", "runner", name, "error", err.Error())
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.deps.Clock.After(runner.WakeRetry):
+		}
 	}
-	s.log.Info("woke a parked runner of the previous run; it runs without the memory budget", "runner", name)
 }
 
 // sweepable reports whether a container in state st has no job to finish.
