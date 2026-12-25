@@ -58,9 +58,10 @@ func getWith(t *testing.T, h http.Handler, method, path, auth string) *httptest.
 func TestHealthzWithoutTheTokenIsRedacted(t *testing.T) {
 	snap := sample()
 	snap.Projects = append(snap.Projects, supervisor.ProjectHealth{Repo: "example/unserved", Reason: "invalid marker", Class: "setup", Unserved: true})
+	snap.Fleet = &supervisor.Fleet{Machines: []supervisor.MachineState{{Machine: "OTHERMAC"}}}
 	h := handler(func() supervisor.Snapshot { return snap })
-	if body := getWith(t, h, http.MethodGet, "/healthz", "Bearer "+testToken).Body.String(); !strings.Contains(body, "example/unserved") {
-		t.Fatalf("the full body lacks the repository that is not served: %s", body)
+	if body := getWith(t, h, http.MethodGet, "/healthz", "Bearer "+testToken).Body.String(); !strings.Contains(body, "example/unserved") || !strings.Contains(body, `"order":null,"machines":[{"machine":"OTHERMAC"`) {
+		t.Fatalf("the full body lacks the repository that is not served, or the machines: %s", body)
 	}
 	for name, auth := range map[string]string{
 		"none":           "",
@@ -77,7 +78,7 @@ func TestHealthzWithoutTheTokenIsRedacted(t *testing.T) {
 				t.Fatalf("status = %d, want 200: the status code is not a secret", rec.Code)
 			}
 			body := rec.Body.String()
-			for _, leak := range []string{"SECRET_URL", "no CA bundle", "deploy", "actions/runs", "shuntman-job/beta", "example.invalid/alpha", "example/unserved"} {
+			for _, leak := range []string{"SECRET_URL", "no CA bundle", "deploy", "actions/runs", "shuntman-job/beta", "example.invalid/alpha", "example/unserved", "OTHERMAC", `"order"`} {
 				if strings.Contains(body, leak) {
 					t.Errorf("the redacted body carries %q: %s", leak, body)
 				}

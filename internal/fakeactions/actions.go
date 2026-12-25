@@ -104,6 +104,10 @@ func New(t testing.TB) *Actions {
 
 // ---- scripting ----
 
+// HoldPolls makes an empty poll wait for d, as the service holds one for about
+// 50 s. Call it before the pool starts.
+func (a *Actions) HoldPolls(d time.Duration) { a.poll = d }
+
 // AddScaleSet creates a scale set as if a previous run had, and returns its ID.
 func (a *Actions) AddScaleSet(name string, labels ...string) int {
 	a.mu.Lock()
@@ -152,7 +156,7 @@ func (a *Actions) SessionOpen(name string) bool {
 }
 
 // SessionConflicts makes the next n session creates answer the measured 409;
-// a negative n makes every create answer it.
+// a negative n makes every create answer it. Tied scale sets are passed over.
 func (a *Actions) SessionConflicts(n int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -373,8 +377,8 @@ func (a *Actions) ClearBusy() {
 	a.stillRunning = 0
 }
 
-// Pending is the number of messages queued for the scale set and not yet
-// delivered.
+// Pending is the number of messages queued for the scale set that its listener
+// has not taken yet.
 func (a *Actions) Pending(name string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -406,6 +410,15 @@ func (a *Actions) mustIDLocked(name string) int {
 		a.t.Errorf("fakeactions: no scale set %q", name)
 	}
 	return id
+}
+
+// tiedLocked reports whether the scale set is that of a repository's jobs tied
+// to an architecture. It opens beside the repository's other one, so a fault
+// scripted for the next n requests passes it over: which of the two asks first
+// is not fixed.
+func (a *Actions) tiedLocked(id int) bool {
+	ss := a.scaleSets[id]
+	return ss != nil && strings.Contains(ss.Name, "-local-")
 }
 
 func (a *Actions) queueLocked(id int, body []any) {
@@ -463,6 +476,7 @@ func (a *Actions) serve(w http.ResponseWriter, r *http.Request) {
 	if m := queuePath.FindStringSubmatch(r.URL.Path); m != nil {
 		id, _ := strconv.Atoi(m[1])
 		if r.Method == http.MethodDelete {
+			a.deleteMessage(id, m[2])
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -589,8 +603,9 @@ func (a *Actions) deleteScaleSet(w http.ResponseWriter, id int) {
 	for _, r := range a.runners {
 		busy = busy || (r.scaleSet == id && r.busy)
 	}
-	if a.stillRunning != 0 || busy {
-		if a.stillRunning > 0 {
+	refuse := a.stillRunning < 0 || a.stillRunning > 0 && !a.tiedLocked(id)
+	if refuse || busy {
+		if refuse && a.stillRunning > 0 {
 			a.stillRunning--
 		}
 		writeException(w, http.StatusBadRequest, stillRunningException, "a job is still running")
@@ -631,8 +646,9 @@ func (a *Actions) createSession(w http.ResponseWriter, r *http.Request, id int) 
 	}
 	a.logLocked("POST session %s", ss.Name)
 	_, open := a.sessions[id]
-	if a.conflicts != 0 || open {
-		if a.conflicts > 0 {
+	refuse := a.conflicts != 0 && !a.tiedLocked(id)
+	if refuse || open {
+		if refuse && a.conflicts > 0 {
 			a.conflicts--
 		}
 		writeException(w, http.StatusConflict, conflictException,
@@ -642,7 +658,7 @@ func (a *Actions) createSession(w http.ResponseWriter, r *http.Request, id int) 
 	sid := uuid.New()
 	a.sessions[id] = sid
 	a.queues[id] = nil
-	if a.staleOnOpen {
+	if a.staleOnOpen && !a.tiedLocked(id) {
 		a.staleOnOpen = false
 		started := scaleset.JobStarted{RunnerName: ""}
 		started.MessageType = scaleset.MessageTypeJobStarted
@@ -680,13 +696,14 @@ func (a *Actions) getMessage(w http.ResponseWriter, r *http.Request, id int) {
 	deadline := time.After(a.poll)
 	for {
 		a.mu.Lock()
-		if a.failGets > 0 {
+		if a.failGets > 0 && !a.tiedLocked(id) {
 			a.failGets--
 			a.mu.Unlock()
 			writeJSON(w, http.StatusBadRequest, map[string]string{"message": "scripted failure"})
 			return
 		}
 		if ra := a.throttle; ra != "" {
+			a.polls[id]++
 			a.mu.Unlock()
 			w.Header().Set("Retry-After", ra)
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"message": "scripted throttle"})
@@ -702,7 +719,6 @@ func (a *Actions) getMessage(w http.ResponseWriter, r *http.Request, id int) {
 		a.capacity[id] = capacity
 		if open && (capacity != "0" || a.anyCapacity[id]) && len(a.queues[id]) > 0 {
 			m := a.queues[id][0]
-			a.queues[id] = a.queues[id][1:]
 			a.polls[id]++
 			a.mu.Unlock()
 			a.writeMessage(w, m)
@@ -721,6 +737,16 @@ func (a *Actions) getMessage(w http.ResponseWriter, r *http.Request, id int) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+}
+
+// deleteMessage takes a message off the queue. As on the service it stays there
+// until then, so one sent into a poll that ended comes again.
+func (a *Actions) deleteMessage(id int, message string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if q := a.queues[id]; len(q) > 0 && strconv.Itoa(q[0].id) == message {
+		a.queues[id] = q[1:]
 	}
 }
 

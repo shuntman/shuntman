@@ -12,8 +12,8 @@ holds your `gh` login and runs the code of your private repositories.
   Local hostname. On Linux it is the host name's first label, reduced the same way.
 - **Labels.** Workflows target the shared label `<identity>-local`, or `<identity>-local-<arch>` for
   one architecture, `arm64` or `amd64`. Each machine registers its own scale set,
-  `<identity>-<machine>`, and every scale set also carries the shared label and its architecture's,
-  so GitHub gives a job to any machine that is up and, for the architecture's label, of that
+  `<identity>-<machine>`, which also carries the shared label, and a second one for the jobs tied to its
+  architecture, so GitHub gives a job to any machine that is up and, for the architecture's label, of that
   architecture ([the docker class](#the-docker-class) has its own label). In probe mode every one
   of these names carries a `probe-` prefix.
 - **Marker.** `.github/shuntman.json` on a repository's default branch opts the repository in (see the
@@ -26,10 +26,11 @@ holds your `gh` login and runs the code of your private repositories.
 - **Slots.** How many jobs one Mac runs at once:
   `min(floor((round(GiB) - 2) / 4), floor(CPUs / 2), 8)`, where `GiB` and `CPUs` are what Docker
   reports. The pool refuses to start below 1. Every project on the Mac shares them. Each scale set tells GitHub
-  how many jobs it can take now: the free slots plus its own running jobs, or 0 while it drains. So
+  how many jobs it can take now: the free slots plus its own running jobs, fewer while another machine
+  should take them ([the machine order](../README.md#routing-and-fallback-to-github-hosted-runners)), or 0 while it drains. So
   while one project's jobs hold every slot, GitHub keeps another project's new jobs off this Mac
-  until a slot frees (another Mac that is up can still take them). A new count reaches GitHub with
-  the scale set's next message request, within about 50 seconds.
+  until a slot frees (another Mac that is up can still take them). A new count reaches GitHub at
+  once: it ends the scale set's open message request.
 
 ## Install
 
@@ -196,7 +197,8 @@ settings file stay, as the last line says; delete them by hand if you want the s
 
 The pool deletes its scale sets while it drains. If it was not running when you uninstalled, or its
 drain hit the bound, a scale set can be left: check each served repository's Settings > Actions >
-Runners for a leftover `<identity>-<machine>` scale set and remove it there.
+Runners for a leftover `<identity>-<machine>` or `<identity>-local-<arch>-<machine>` scale set and
+remove it there.
 
 `gh auth logout` without revoking the token does not stop a running pool: it keeps the token it
 read until it restarts. Restart it (or uninstall it), or revoke the token, to cut it off at once.
@@ -490,7 +492,8 @@ Without robosled the jobs run at once, and so they do with one that refuses the 
   once the robosled binary at the path the pool found changes; a Mac where none was found needs the
   restart above.
 - **The free slots.** Every 15 seconds the pool reads `robosled status --json`; the heartbeat's free
-  slots are then no more than robosled's `admits_mib` holds container jobs. A failed read, a status
+  slots are then no more than robosled's `admits_mib` holds container jobs, less those started since
+  that read. A failed read, a status
   without `admits_mib` included, keeps the last value for 60 seconds, then
   falls back to the free slots alone; `shuntman.log` warns when the reads start failing, and
   once an hour while they do.
@@ -528,7 +531,7 @@ grep 'skipping repository' ~/Library/Logs/shuntman/shuntman.log | tail
   [probe mode](#probe-mode). The pool logs this at debug level, which `shuntman.log` leaves out.
 - **`skipping repository: invalid marker`**, with the reason: the JSON has another shape than
   [the README's](../README.md#the-marker), an image without `@sha256:` and its 64-hex digest, both
-  forms at once, a `dockerfile` outside its `inputs`, or a malformed name in `machines`. `shuntman status`
+  forms at once, a `dockerfile` outside its `inputs`, or a key it does not know. `shuntman status`
   shows the repository as `unhealthy: invalid marker:` with that reason.
 - **`skipping repository: identity collision`**: two repositories reduce to the same identity
   (`my-repo` and `My_Repo`); the one named `kept` is served. Rename the other.
@@ -571,6 +574,8 @@ The fields:
 | `probe` | whether this is a probe run |
 | `jobs` | the cap on jobs: `max` (0: none) and `error`, `config` while the settings file is invalid, absent otherwise (see [Limiting concurrent jobs](#limiting-concurrent-jobs)) |
 | `projects` | one entry per project: `repo`, `identity`, `image`, `healthy`, a `reason` and its `class` (`starting`, `draining`, `setup`, `down`, `image`, `preflight`, `vm` or `runners`) when not healthy, `docker_class` on [the docker class](#the-docker-class)'s entry and `not_installed` on such an entry on a Mac without Lima (healthy: it takes no docker jobs), `stuck` when a job is queued that GitHub does not offer the pool (see [A job stays queued on a free pool](#a-job-stays-queued-on-a-free-pool)), and `robosled` on an entry with a robosled gate once the class is set up (see [robosled](#robosled)): its `state` (`idle`, `parked`, `held`, or `unbudgeted` while the budget is off, with the `reason`; the `reason` is `hold-lost` while a held runner's hold has ended before the runner), `parked` and `held` (runners parked for robosled and runners admitted), and `unbudgeted` and `last_unbudgeted` (the runners running without the budget and the last reason) |
+| `order` | the latest machine order this pool has seen, `set_ms` (Unix milliseconds) and `machines`; `null` when none was ever set |
+| `machines` | every machine with a heartbeat in a served repository, this one included, in that order: `machine`, `arch`, `available`, `free` slots and `seen_unix`, the heartbeat's time |
 | `redacted` | `true` on the body served without the token; absent otherwise |
 
 `shuntman status` reads the same endpoint and prints it as text (see [CI went hosted](#ci-went-hosted)).

@@ -443,6 +443,9 @@ type fakeGitHub struct {
 	// counts the calls by repository.
 	variables func(full string) (map[string]string, error)
 	varReads  map[string]int
+	// varSets are the values SetVariable set, "repo name=value", in turn.
+	varSets []string
+	setErr  error // what SetVariable answers
 	// edits counts edit calls; the listing gives it as every repository's
 	// pushed_at, so an edit is a push that discovery's cache sees.
 	edits int
@@ -462,6 +465,19 @@ func (g *fakeGitHub) Variables(_ context.Context, full string) (map[string]strin
 		return nil, nil
 	}
 	return f(full)
+}
+
+func (g *fakeGitHub) SetVariable(_ context.Context, full, name, value string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.varSets = append(g.varSets, full+" "+name+"="+value)
+	return g.setErr
+}
+
+func (g *fakeGitHub) sets() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.varSets)
 }
 
 func (g *fakeGitHub) reads(full string) int {

@@ -44,6 +44,8 @@ commands:
   status [--json] [--health-addr ADDR]  show the running pool's state
   status --machines [--json]
                  show every machine of the pool, from the repositories' heartbeats
+  order [NAME... | --clear]
+                 print the machine order, or set it: jobs go to the first machine with room
   forget         delete this machine's heartbeat variable from every repository
   version        print the version and the commit
   print-defaults print the built-in defaults as JSON
@@ -97,7 +99,9 @@ type services struct {
 	// goos is the OS the client runs on, the pool's own (runtime.GOOS): status
 	// words its hints for it.
 	goos string
-	// now is the time the fleet view judges heartbeats at.
+	// stateDir is the pool's directory, where the machine order is kept.
+	stateDir func() string
+	// now is the time the fleet view judges heartbeats at, and an order is set.
 	now func() time.Time
 }
 
@@ -113,6 +117,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return cmdRun(ctx, rest, stderr, svc)
 	case "status":
 		return cmdStatus(ctx, rest, stdout, stderr, svc)
+	case "order":
+		return cmdOrder(rest, stdout, stderr, svc)
 	case "forget":
 		return cmdForget(ctx, rest, stdout, stderr, svc)
 	case "version":

@@ -101,3 +101,62 @@ func TestFreeSlotsCrossingZeroWakesTheHeartbeat(t *testing.T) {
 	h.docker.exitAll()
 	woken("freed")
 }
+
+// Asleep, every class advertises 0, its own running job or not; awake again,
+// its slots. Mutation: advertise without the asleep check.
+func TestCapacityIsZeroWhileAsleep(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	h.withDocker("alpha")
+	h.start()
+	is := func(container, docker string) func() bool {
+		return func() bool {
+			return h.actions.Capacity(alphaSet) == container && h.actions.Capacity(alphaDockerSet) == docker
+		}
+	}
+	h.eventually("awake", is("2", "1"))
+	h.actions.Assign(alphaSet, 1)
+	h.eventually("a runner", func() bool { return len(h.docker.runners(h.imageOf("alpha"))) == 1 })
+	h.sup.SetAwake(false)
+	h.eventually("asleep", is("0", "0"))
+	h.sup.SetAwake(true)
+	h.eventually("awake again", is("2", "1"))
+}
+
+// A change of the capacity reaches GitHub at once, not when the open poll
+// returns, and the listener goes on: a job assigned after it is taken. Mutation:
+// the session without promptSession.
+func TestCapacityChangeEndsTheOpenPoll(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	h.actions.HoldPolls(time.Minute)
+	h.start()
+	is := func(want string) func() bool { return func() bool { return h.actions.Capacity(alphaSet) == want } }
+	h.eventually("awake", is("2"))
+	h.sup.SetAwake(false)
+	h.eventually("asleep", is("0"))
+	h.sup.SetAwake(true)
+	h.eventually("awake again", is("2"))
+	h.actions.Assign(alphaSet, 1)
+	h.eventually("a runner", func() bool { return len(h.docker.runners(h.imageOf("alpha"))) == 1 })
+	if h.logged("the listener stopped") {
+		t.Error("ending the poll stopped the listener")
+	}
+}
+
+// While GitHub throttles the polls, a change of the capacity waits out its
+// Retry-After. Mutation: ending the poll all the same.
+func TestCapacityChangeWaitsOutARetryAfter(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	h.clientOpts = nil // the pool's own retry policy
+	h.start()
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	h.actions.ThrottlePolls("2")
+	time.Sleep(20 * fakeactions.DefaultPoll)
+	n := h.actions.Polls(alphaSet)
+	for i := range 10 {
+		h.sup.SetAwake(i%2 == 1)
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := h.actions.Polls(alphaSet) - n; got > 1 {
+		t.Fatalf("%d polls within the Retry-After, want none but its own", got)
+	}
+}

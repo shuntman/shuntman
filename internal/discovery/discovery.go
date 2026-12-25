@@ -34,10 +34,6 @@ type Marker struct {
 	// <identity>-docker, each in a throwaway Linux VM with its own Docker
 	// daemon. Nil when the marker has no "docker" block.
 	Docker *DockerVM
-	// Machines is the "machines" list: heartbeat machine names in the order
-	// the repository prefers them; machines it does not list come after the
-	// listed ones, by name. Nil when the marker has none.
-	Machines []string
 	// Arch is the "arch" list: the architectures (arm64, amd64) whose
 	// machines serve the repository. Nil when the marker has none: every one.
 	Arch []string
@@ -62,7 +58,6 @@ type rawMarker struct {
 	Dockerfile *string      `json:"dockerfile"`
 	Inputs     *[]string    `json:"inputs"`
 	Docker     *rawDockerVM `json:"docker"`
-	Machines   *[]string    `json:"machines"`
 	Arch       *[]string    `json:"arch"`
 }
 
@@ -112,13 +107,6 @@ func ParseMarker(b []byte) (Marker, error) {
 	if err != nil {
 		return Marker{}, err
 	}
-	if raw.Machines != nil && len(*raw.Machines) == 0 {
-		raw.Machines = nil // an empty order is none
-	}
-	machines, err := parseList("machines", "machine", raw.Machines, machine.ValidVarMachine, "1 to 12 of A-Z and 0-9")
-	if err != nil {
-		return Marker{}, err
-	}
 	arch, err := parseList("arch", "architecture", raw.Arch, machine.ValidArch, "arm64 or amd64")
 	if err != nil {
 		return Marker{}, err
@@ -135,7 +123,7 @@ func ParseMarker(b []byte) (Marker, error) {
 			}
 			return Marker{}, fmt.Errorf("marker image %q must be pinned by digest as name@sha256:<64 hex>", *raw.Image)
 		}
-		return Marker{Image: *raw.Image, Docker: docker, Machines: machines, Arch: arch}, nil
+		return Marker{Image: *raw.Image, Docker: docker, Arch: arch}, nil
 	}
 
 	if raw.Dockerfile == nil || raw.Inputs == nil || len(*raw.Inputs) == 0 {
@@ -152,7 +140,7 @@ func ParseMarker(b []byte) (Marker, error) {
 	if !inside(dockerfile, inputs) {
 		return Marker{}, fmt.Errorf("marker dockerfile %q does not lie inside any of its inputs", dockerfile)
 	}
-	return Marker{Dockerfile: dockerfile, Inputs: inputs, Docker: docker, Machines: machines, Arch: arch}, nil
+	return Marker{Dockerfile: dockerfile, Inputs: inputs, Docker: docker, Arch: arch}, nil
 }
 
 // parseDockerVM validates the optional docker block: a provision script and a

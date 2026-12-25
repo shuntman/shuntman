@@ -239,7 +239,7 @@ func (pr *project) startVM(ctx context.Context, name, jit string, park bool) err
 			pr.s.leakVM(err)
 			return
 		}
-		if sc := pr.getScaler(); sc != nil {
+		for _, sc := range pr.scalers() {
 			sc.Exited(name)
 		}
 	})
@@ -273,7 +273,7 @@ const containerReserve = "2G"
 // <identity>:docker-vm (internal/admit).
 func (pr *project) newGate() *admit.Gate {
 	s := pr.s
-	label := strings.TrimSuffix(pr.labels[1], "-local") + ":container"
+	label := strings.TrimSuffix(pr.sets[0].labels[1], "-local") + ":container"
 	size := func() []string { return []string{"--mem", fmt.Sprintf("%dM", s.memoryPerJob()>>20)} }
 	trimTo := containerReserve
 	if pr.docker {

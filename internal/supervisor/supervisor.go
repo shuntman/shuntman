@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -159,6 +160,8 @@ type GitHub interface {
 	// Variables reads a repository's Actions variables, for the spillover
 	// gate (spill.go).
 	Variables(ctx context.Context, full string) (map[string]string, error)
+	// SetVariable publishes the machine order set here.
+	SetVariable(ctx context.Context, full, name, value string) error
 }
 
 // Session is an open message session of one scale set.
@@ -310,6 +313,9 @@ type Snapshot struct {
 	// Jobs is the cap on jobs from the settings file.
 	Jobs     JobsHealth      `json:"jobs"`
 	Projects []ProjectHealth `json:"projects"`
+	// Fleet is the machine order and the machines; the redacted body leaves
+	// it out.
+	*Fleet
 	// Redacted is set on the body /healthz serves without the pool's token:
 	// each reason is cut to its Class, and images and stuck jobs are left out.
 	Redacted bool `json:"redacted,omitempty"`
@@ -388,9 +394,15 @@ type Supervisor struct {
 	// hostMem is the Mac's physical memory in bytes, 0 when unknown (Deps.HostMem).
 	hostMem int64
 	// admitsMiB is robosled's last mem.admits_mib, read at admitsAt; zero
-	// admitsAt for none (readAdmits).
-	admitsMiB int64
-	admitsAt  time.Time
+	// admitsAt for none (readAdmits). admitsCounts is how many runners it had
+	// counted by then (accounted).
+	admitsMiB    int64
+	admitsAt     time.Time
+	admitsCounts int
+	// orderErr is why the machine order set here cannot be read (ownOrder).
+	orderErr string
+	// asleep: the machine is going to sleep or has not fully woken (SetAwake).
+	asleep atomic.Bool
 	// vmLeak is set when a docker VM may still run (a delete, or the start-up
 	// sweep, failed): no docker VM starts until a restart.
 	vmLeak string
@@ -921,7 +933,7 @@ func (s *Supervisor) startLocked(life context.Context, p discovery.Project, dock
 	s.projects[pr.key] = pr
 	pr.log.Info("serving the project")
 	s.goLocked(pr.run, true)
-	// No earlier Mac holds back a probe, whose jobs only this one can take.
+	// No other machine takes a probe's jobs.
 	s.goLocked(pr.spill, !docker && !s.cfg.Probe)
 }
 
@@ -961,6 +973,15 @@ func (s *Supervisor) goLocked(f func(), ok bool) {
 	}
 }
 
+// SetAwake tells the pool whether the machine is awake; it is until told
+// otherwise. While it is not, every project advertises a capacity of 0, so
+// GitHub assigns it no job; the jobs already here go on. It does not block.
+func (s *Supervisor) SetAwake(awake bool) {
+	if s.asleep.Swap(!awake) == awake {
+		s.requestCapacity()
+	}
+}
+
 // closeSessions closes every session still open, after the projects stopped
 // without a drain. Scale sets are left for the next start.
 func (s *Supervisor) closeSessions() {
@@ -968,7 +989,9 @@ func (s *Supervisor) closeSessions() {
 	prs := s.projectList()
 	s.mu.Unlock()
 	for _, pr := range prs {
-		pr.closeSession(context.Background())
+		for _, st := range pr.sets {
+			st.closeSession(context.Background())
+		}
 	}
 }
 
@@ -1001,8 +1024,8 @@ func (s *Supervisor) scalers() []*runner.Scaler {
 	s.mu.Unlock()
 	var out []*runner.Scaler
 	for _, pr := range prs {
-		if sc := pr.getScaler(); sc != nil && !pr.docker {
-			out = append(out, sc)
+		if !pr.docker {
+			out = append(out, pr.scalers()...)
 		}
 	}
 	return out
@@ -1096,6 +1119,7 @@ func (s *Supervisor) Snapshot() Snapshot {
 		snap.Projects = append(snap.Projects, pr.health())
 	}
 	snap.Projects = append(snap.Projects, gone...)
+	snap.Fleet = fleet(prs, s.deps.Clock.Now().Unix())
 	return snap
 }
 
