@@ -60,10 +60,13 @@ type fakeVars struct {
 	err       error
 }
 
-func (f *fakeVars) SetVariable(_ context.Context, repo, name, value string) error {
+func (f *fakeVars) SetVariable(ctx context.Context, repo, name, value string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if strings.HasPrefix(value, "0 ") {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		f.withdrawn = append(f.withdrawn, write{repo, name, value})
 	} else {
 		f.writes = append(f.writes, write{repo, name, value})

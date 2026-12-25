@@ -47,7 +47,7 @@ func TestAMissedWakeNotice(t *testing.T) {
 			}
 			return len(n.out)
 		}
-		if look(settle-lookEvery) != 0 {
+		if look(50*time.Second) != 0 {
 			t.Fatal("awake before the machine could go to sleep")
 		}
 		full = false
