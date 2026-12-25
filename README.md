@@ -656,10 +656,10 @@ It can be, depending on your machine and your jobs.
   when CI went hosted, a repository is not served or a job stays queued.
 - [docs/routing.md](docs/routing.md): the `route` action's inputs and outputs, the sharded form, the
   heartbeat format, and the routing with another runner.
-- [docs/fallback-to-github-hosted-runners.md](docs/fallback-to-github-hosted-runners.md): fall back to
-  GitHub-hosted runners when your self-hosted runner is offline, with this pool or any other runner.
-- [docs/one-runner-for-several-repositories.md](docs/one-runner-for-several-repositories.md): one
-  self-hosted runner for several repositories of a personal account, in three ways.
+- [Fall back to GitHub-hosted runners when your self-hosted runner is offline](https://shuntman.github.io/fallback-to-github-hosted-runners/):
+  on shuntman's site, with this pool or any other runner.
+- [One self-hosted runner for several repositories of a personal account](https://shuntman.github.io/one-runner-for-several-repositories/):
+  on shuntman's site, in three ways.
 - [docs/docker-class.md](docs/docker-class.md): jobs that need Docker, one throwaway VM per job.
 - [skills/shuntman/SKILL.md](skills/shuntman/SKILL.md): the Quick Start as an Agent Skill, for a
   coding agent that sets the pool up with you.
