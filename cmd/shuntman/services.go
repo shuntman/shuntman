@@ -35,6 +35,7 @@ func realServices() services {
 		localName:    machine.LocalName,
 		startDeps:    func() (supervisor.Deps, error) { return startDeps(false) },
 		fetchHealth:  fetchHealth,
+		stateDir:     supportDir,
 		goos:         runtime.GOOS,
 		now:          time.Now,
 	}

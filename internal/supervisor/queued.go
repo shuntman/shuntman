@@ -44,7 +44,9 @@ func (s *Supervisor) watchQueued(ctx context.Context) {
 		prs := s.projectList()
 		s.mu.Unlock()
 		for _, pr := range prs {
-			s.checkQueued(ctx, pr)
+			if pr.untied == nil { // whose check covers the tied jobs too
+				s.checkQueued(ctx, pr)
+			}
 		}
 	}
 }
@@ -55,8 +57,8 @@ func (s *Supervisor) watchQueued(ctx context.Context) {
 func (s *Supervisor) checkQueued(ctx context.Context, pr *project) {
 	clock := s.deps.Clock
 	now := clock.Now()
-	// A building base, or a project an earlier Mac holds back, takes no job (capacity).
-	free := pr.slots.Free() > 0 && !pr.building.Load() && !pr.spillHeld.Load()
+	// A project that leaves its jobs to another machine takes none (newJobs).
+	free := pr.newJobs() > 0
 	pr.mu.Lock()
 	sc, ready := pr.scaler, pr.up && !pr.draining && !pr.failed
 	pr.mu.Unlock()
@@ -89,6 +91,10 @@ func (s *Supervisor) checkQueued(ctx context.Context, pr *project) {
 		pr.log.Debug("checking the queued jobs", "error", err.Error())
 		return
 	}
+	labels := pr.labels
+	if !pr.docker {
+		labels = append(slices.Clone(labels), labels[1]+"-"+s.arch)
+	}
 	var stuck []StuckJob
 	warned := map[int64]bool{}
 	pr.mu.Lock()
@@ -97,7 +103,7 @@ func (s *Supervisor) checkQueued(ctx context.Context, pr *project) {
 		return // the conditions broke during the check
 	}
 	for _, j := range jobs {
-		if !slices.ContainsFunc(j.Labels, func(l string) bool { return slices.Contains(pr.labels, l) }) {
+		if !slices.ContainsFunc(j.Labels, func(l string) bool { return slices.Contains(labels, l) }) {
 			continue
 		}
 		if now.Sub(later(j.Created, since)) < queuedAfter {

@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/shuntman/shuntman/internal/admit"
@@ -40,10 +41,11 @@ const admitsEvery, admitsFresh = 15 * time.Second, 60 * time.Second
 func (s *Supervisor) readAdmits(life context.Context) {
 	var failures runner.FailureLog
 	for {
+		counts := s.accounted() // before the read: a job admitted during it may be in neither
 		mib, err := admit.AdmitsMiB(life, s.deps.Robosled)
 		if err == nil {
 			s.mu.Lock()
-			s.admitsMiB, s.admitsAt = mib, s.deps.Clock.Now()
+			s.admitsMiB, s.admitsAt, s.admitsCounts = mib, s.deps.Clock.Now(), counts
 			s.mu.Unlock()
 		}
 		switch {
@@ -64,16 +66,39 @@ func (s *Supervisor) readAdmits(life context.Context) {
 	}
 }
 
+// accounted is how many of the slots in use hold a runner whose memory
+// robosled knows of: one it admitted, or one that runs outside its budget.
+func (s *Supervisor) accounted() int {
+	s.mu.Lock()
+	n, prs := 0, s.projectList()
+	for _, e := range s.survivors {
+		if e.held {
+			n++
+		}
+	}
+	s.mu.Unlock()
+	for _, pr := range prs {
+		pr.mu.Lock()
+		gate := pr.gate
+		pr.mu.Unlock()
+		if gate != nil && !pr.docker {
+			n += gate.Health().Held
+		}
+	}
+	return n
+}
+
 // free is the container slots a job could take now: the free slots, and no
 // more than robosled's admits_mib holds a container's share of while it is
-// fresh. Without one it is the free slots, as on a Mac without robosled.
+// fresh, less the runners started that it does not know of yet. Without one it
+// is the free slots, as on a Mac without robosled.
 func (s *Supervisor) free(slots *runner.Slots) int {
 	n, per := slots.Free(), s.memoryPerJob()>>20
 	s.mu.Lock()
-	mib, at := s.admitsMiB, s.admitsAt
+	mib, at, counts := s.admitsMiB, s.admitsAt, s.admitsCounts
 	s.mu.Unlock()
 	if !at.IsZero() && s.deps.Clock.Now().Sub(at) < admitsFresh && per > 0 {
-		n = min(n, int(mib/per))
+		n = min(n, max(int(mib/per)-max(slots.InUse()-counts, 0), 0))
 	}
 	return n
 }
@@ -112,27 +137,40 @@ func (s *Supervisor) capacities(life context.Context) {
 	}
 }
 
-// capacity is the slots pr could use now: the free slots of its class, within
-// the cap on jobs, plus its runners and survivors, at most every slot. A
-// docker project whose base builds can use no free slot: no clone of it
-// starts until the build ends. A project a Mac earlier in its machine order
-// holds back can use none (spill.go). It takes the supervisor's and the
-// scaler's locks: never call it under pr.mu.
-func (pr *project) capacity() int {
-	if pr.spillHeld.Load() {
+// newJobs is how many jobs pr would take beside those it has: the free slots
+// of its class, within the cap on jobs, and for the container class no more
+// than the gate lets it (offer, spill.go). A docker project whose base builds
+// takes none: no clone of it starts until the build ends. It takes the
+// supervisor's lock: never call it under pr.mu.
+func (pr *project) newJobs() int {
+	switch {
+	case pr.building.Load():
 		return 0
+	case pr.docker:
+		return pr.slots.Free()
 	}
+	s, src, arch := pr.s, pr, ""
+	if pr.untied != nil {
+		src, arch = pr.untied, s.arch
+	}
+	src.mu.Lock()
+	peers, o := src.peers, src.order
+	src.mu.Unlock()
+	return offer(o, strings.ToUpper(s.machine.Name), arch, peers, s.free(pr.slots), pr.slots.Free(), s.deps.Clock.Now().Unix())
+}
+
+// capacity is the slots pr could use now: newJobs, plus its runners and
+// survivors, at most every slot. It takes the supervisor's and the scaler's
+// locks: never call it under pr.mu.
+func (pr *project) capacity() int {
 	own := 0
 	if !pr.docker {
-		own = pr.s.survivorsOf(pr.identity)
+		own = pr.s.survivorsOf(pr.owner())
 	}
 	if sc := pr.getScaler(); sc != nil {
 		own += len(sc.Held())
 	}
-	if pr.building.Load() {
-		return min(own, pr.slots.Cap())
-	}
-	return min(pr.slots.Free()+own, pr.slots.Cap())
+	return min(pr.newJobs()+own, pr.slots.Cap())
 }
 
 // advertise gives pr's listener its capacity, 0 while it drains or the
@@ -150,6 +188,10 @@ func (pr *project) advertise() {
 	if c != pr.advertised {
 		pr.log.Debug("advertising the scale set's capacity", "max_runners", c)
 		pr.advertised = c
+		select {
+		case pr.changed <- struct{}{}:
+		default:
+		}
 	}
 	pr.listener.SetMaxRunners(c)
 }

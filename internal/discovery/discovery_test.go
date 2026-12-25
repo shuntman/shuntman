@@ -53,14 +53,6 @@ func TestParseMarkerForms(t *testing.T) {
 			`{"image":"x@` + digest + `","docker":{"provision":"provision.sh","inputs":["provision.sh","sandbox"]}}`,
 			Marker{Image: "x@" + digest, Docker: &DockerVM{Provision: "provision.sh", Inputs: []string{"provision.sh", "sandbox"}}},
 		},
-		"machine order": {
-			`{"image":"x@` + digest + `","machines":["ALPHA","BETA"]}`,
-			Marker{Image: "x@" + digest, Machines: []string{"ALPHA", "BETA"}},
-		},
-		"an empty machine order is none": {
-			`{"image":"x@` + digest + `","machines":[]}`,
-			Marker{Image: "x@" + digest},
-		},
 		"one architecture": {
 			`{"image":"x@` + digest + `","arch":["arm64"]}`,
 			Marker{Image: "x@" + digest, Arch: []string{"arm64"}},
@@ -82,9 +74,6 @@ func TestParseMarkerForms(t *testing.T) {
 			}
 			if got.Image != tc.want.Image || got.Dockerfile != tc.want.Dockerfile || strings.Join(got.Inputs, ",") != strings.Join(tc.want.Inputs, ",") {
 				t.Fatalf("got %+v, want %+v", got, tc.want)
-			}
-			if strings.Join(got.Machines, ",") != strings.Join(tc.want.Machines, ",") || (got.Machines == nil) != (tc.want.Machines == nil) {
-				t.Fatalf("machines: got %q, want %q", got.Machines, tc.want.Machines)
 			}
 			if strings.Join(got.Arch, ",") != strings.Join(tc.want.Arch, ",") {
 				t.Fatalf("arch: got %q, want %q", got.Arch, tc.want.Arch)
@@ -143,10 +132,8 @@ func TestParseMarkerForms(t *testing.T) {
 		"docker unknown field":           {`{"image":"x@` + digest + `","docker":{"provision":"ci/vm/p.sh","inputs":["ci/vm"],"root":true}}`, "root"},
 		"docker block not an object":     {`{"image":"x@` + digest + `","docker":true}`, ""},
 		"docker block alone":             {`{"docker":{"provision":"ci/vm/p.sh","inputs":["ci/vm"]}}`, "exactly one"},
-		"lower-case machine":             {`{"image":"x@` + digest + `","machines":["alpha"]}`, `machines: "alpha" must be 1 to 12 of A-Z`},
-		"13-character machine":           {`{"image":"x@` + digest + `","machines":["ABCDEFGHIJKLM"]}`, "A-Z"},
-		"machine listed twice":           {`{"image":"x@` + digest + `","machines":["ALPHA","BETA","ALPHA"]}`, "twice"},
-		"machines not an array":          {`{"image":"x@` + digest + `","machines":"ALPHA"}`, ""},
+		"the old machine order":          {`{"image":"x@` + digest + `","machines":["ALPHA"]}`, "shuntman order"},
+		"the old order, empty":           {`{"image":"x@` + digest + `","machines":[]}`, "shuntman order"},
 		"no architectures":               {`{"image":"x@` + digest + `","arch":[]}`, "marker arch must name at least one architecture"},
 		"GitHub's x64":                   {`{"image":"x@` + digest + `","arch":["x64"]}`, `marker arch: "x64" must be arm64 or amd64`},
 		"upper-case ARM64":               {`{"image":"x@` + digest + `","arch":["ARM64"]}`, `marker arch: "ARM64" must be arm64 or amd64`},

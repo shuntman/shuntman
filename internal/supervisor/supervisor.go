@@ -160,6 +160,8 @@ type GitHub interface {
 	// Variables reads a repository's Actions variables, for the spillover
 	// gate (spill.go).
 	Variables(ctx context.Context, full string) (map[string]string, error)
+	// SetVariable publishes the machine order set here.
+	SetVariable(ctx context.Context, full, name, value string) error
 }
 
 // Session is an open message session of one scale set.
@@ -311,6 +313,9 @@ type Snapshot struct {
 	// Jobs is the cap on jobs from the settings file.
 	Jobs     JobsHealth      `json:"jobs"`
 	Projects []ProjectHealth `json:"projects"`
+	// Fleet is the machine order and the machines; the redacted body leaves
+	// it out.
+	*Fleet
 	// Redacted is set on the body /healthz serves without the pool's token:
 	// each reason is cut to its Class, and images and stuck jobs are left out.
 	Redacted bool `json:"redacted,omitempty"`
@@ -389,9 +394,13 @@ type Supervisor struct {
 	// hostMem is the Mac's physical memory in bytes, 0 when unknown (Deps.HostMem).
 	hostMem int64
 	// admitsMiB is robosled's last mem.admits_mib, read at admitsAt; zero
-	// admitsAt for none (readAdmits).
-	admitsMiB int64
-	admitsAt  time.Time
+	// admitsAt for none (readAdmits). admitsCounts is how many runners it had
+	// counted by then (accounted).
+	admitsMiB    int64
+	admitsAt     time.Time
+	admitsCounts int
+	// orderErr is why the machine order set here cannot be read (ownOrder).
+	orderErr string
 	// asleep: the machine is going to sleep or has not fully woken (SetAwake).
 	asleep atomic.Bool
 	// vmLeak is set when a docker VM may still run (a delete, or the start-up
@@ -402,7 +411,7 @@ type Supervisor struct {
 	// runs at a time (releases, remount).
 	mounting sync.Mutex
 	dockerOK bool
-	projects map[string]*project // by project key: owner/name, plus dockerKey for the docker class
+	projects map[string]*project // by project key: owner/name, plus dockerKey for the docker class and tiedKey for tied jobs
 	// public lists, by project key, the projects drained because their
 	// repository turned public, until the repository is served again.
 	public map[string]ProjectHealth
@@ -876,7 +885,7 @@ func (s *Supervisor) discover(ctx, life context.Context) bool {
 	}
 	res.Projects = admitted
 	for _, p := range res.Projects {
-		want[p.Repo] = true
+		want[p.Repo], want[p.Repo+tiedKey] = true, true
 		want[p.Repo+dockerKey] = s.servesDocker(p)
 	}
 	s.mu.Lock()
@@ -890,24 +899,26 @@ func (s *Supervisor) discover(ctx, life context.Context) bool {
 		s.drainLocked(life, pr, s.deps.Clock.Now().Add(s.cfg.Drain))
 	}
 	for _, p := range res.Projects {
-		s.applyLocked(life, p, false)
+		s.applyLocked(life, p, "")
+		s.applyLocked(life, p, tiedKey)
 		if s.servesDocker(p) {
-			s.applyLocked(life, p, true)
+			s.applyLocked(life, p, dockerKey)
 		}
 	}
 	return true
 }
 
-// applyLocked starts the project of p's class, or refreshes it.
-func (s *Supervisor) applyLocked(life context.Context, p discovery.Project, docker bool) {
-	key := p.Repo
-	if docker {
-		key += dockerKey
-	}
-	pr := s.projects[key]
+// tiedKey is the suffix of the key, in s.projects, of the project of a
+// repository's jobs tied to this machine's architecture (project.untied).
+const tiedKey = " tied"
+
+// applyLocked starts p's project of class ("", dockerKey or tiedKey), or
+// refreshes it.
+func (s *Supervisor) applyLocked(life context.Context, p discovery.Project, class string) {
+	pr := s.projects[p.Repo+class]
 	switch {
 	case pr == nil || pr.isFailed():
-		s.startLocked(life, p, docker)
+		s.startLocked(life, p, class)
 	case pr.isDraining():
 		// It starts again on the first pass after its drain ends.
 	default:
@@ -915,8 +926,8 @@ func (s *Supervisor) applyLocked(life context.Context, p discovery.Project, dock
 	}
 }
 
-func (s *Supervisor) startLocked(life context.Context, p discovery.Project, docker bool) {
-	pr := newProject(s, life, p, docker)
+func (s *Supervisor) startLocked(life context.Context, p discovery.Project, class string) {
+	pr := newProject(s, life, p, class)
 	if old := s.projects[pr.key]; old != nil {
 		old.cancel() // a failed project; its goroutine has returned
 	}
@@ -924,8 +935,9 @@ func (s *Supervisor) startLocked(life context.Context, p discovery.Project, dock
 	s.projects[pr.key] = pr
 	pr.log.Info("serving the project")
 	s.goLocked(pr.run, true)
-	// No earlier Mac holds back a probe, whose jobs only this one can take.
-	s.goLocked(pr.spill, !docker && !s.cfg.Probe)
+	// No other machine takes a probe's jobs. The tied project uses the reads of
+	// the untied one.
+	s.goLocked(pr.spill, class == "" && !s.cfg.Probe)
 }
 
 func (s *Supervisor) drainLocked(life context.Context, pr *project, deadline time.Time) {
@@ -938,7 +950,7 @@ func (s *Supervisor) drainLocked(life context.Context, pr *project, deadline tim
 			s.mu.Lock()
 			if s.projects[pr.key] == pr {
 				delete(s.projects, pr.key)
-				if pr.isPublic() {
+				if pr.isPublic() && pr.untied == nil {
 					s.public[pr.key] = ProjectHealth{Repo: h.Repo, Identity: h.Identity, Image: h.Image, Reason: h.Reason, DockerClass: h.DockerClass}
 				}
 			}
@@ -1085,6 +1097,12 @@ func (s *Supervisor) Snapshot() Snapshot {
 	}
 	slots, vmSlots := s.slots, s.vmSlots
 	prs := s.projectList()
+	tied := map[*project]*project{}
+	for _, pr := range prs {
+		if pr.untied != nil {
+			tied[pr.untied] = pr
+		}
+	}
 	var gone []ProjectHealth
 	for _, key := range slices.Sorted(maps.Keys(s.public)) {
 		if s.projects[key] == nil {
@@ -1105,9 +1123,17 @@ func (s *Supervisor) Snapshot() Snapshot {
 		snap.VMSlots, snap.VMInUse = vmSlots.Cap(), vmSlots.InUse()
 	}
 	for _, pr := range prs {
-		snap.Projects = append(snap.Projects, pr.health())
+		if pr.untied != nil {
+			continue
+		}
+		h := pr.health()
+		if t := tied[pr]; t != nil {
+			h = h.withTied(t.health())
+		}
+		snap.Projects = append(snap.Projects, h)
 	}
 	snap.Projects = append(snap.Projects, gone...)
+	snap.Fleet = fleet(prs, s.deps.Clock.Now().Unix())
 	return snap
 }
 

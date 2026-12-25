@@ -156,7 +156,7 @@ func TestDeleteLeavesTheScaleSetAtTheDrainBound(t *testing.T) {
 // with no runner name) are ignored.
 func TestRestartAfterKillReopensSession(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
-	id := h.actions.AddScaleSet(alphaSet, alphaSet, "alpha-local", "alpha-local-arm64")
+	id := h.actions.AddScaleSet(alphaSet, alphaSet, "alpha-local")
 	h.docker.addIn("shuntman-aaaaaaaaaaaa", instanceLabels("main", "shuntman-aaaaaaaaaaaa"), container.StateExited)
 	h.docker.addIn("shuntman-bbbbbbbbbbbb", instanceLabels(probeInst, "shuntman-bbbbbbbbbbbb"), container.StateExited)
 	h.docker.add("unrelated", map[string]string{"other": "x"})
@@ -247,7 +247,7 @@ func TestGetScaleSetNilCreates(t *testing.T) {
 
 func TestExistingScaleSetReused(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
-	h.actions.AddScaleSet(alphaSet, alphaSet, "alpha-local", "alpha-local-arm64")
+	h.actions.AddScaleSet(alphaSet, alphaSet, "alpha-local")
 	h.start()
 	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
 	if n := h.actions.Count("POST scaleset " + alphaSet); n != 0 {
@@ -261,8 +261,8 @@ func TestExistingScaleSetReused(t *testing.T) {
 	}
 }
 
-// Every container-class scale set carries the shared label <identity>-local
-// and the label of its machine's architecture, <identity>-local-<arch>.
+// A repository has a scale set with the shared label <identity>-local, and one
+// with the label of the machine's architecture, <identity>-local-<arch>.
 func TestSharedAndArchitectureLabels(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha", "beta")
 	h.arch = "x64"
@@ -271,7 +271,10 @@ func TestSharedAndArchitectureLabels(t *testing.T) {
 	if got := h.sup.Snapshot().Arch; got != "amd64" {
 		t.Errorf("Snapshot().Arch = %q, want amd64", got)
 	}
-	for set, want := range map[string][]string{alphaSet: {alphaSet, "alpha-local", "alpha-local-amd64"}, betaSet: {betaSet, "beta-local", "beta-local-amd64"}} {
+	for set, want := range map[string][]string{
+		alphaSet: {alphaSet, "alpha-local"}, "alpha-local-amd64-examplemac": {"alpha-local-amd64-examplemac", "alpha-local-amd64"},
+		betaSet: {betaSet, "beta-local"}, "beta-local-amd64-examplemac": {"beta-local-amd64-examplemac", "beta-local-amd64"},
+	} {
 		if got := labelNames(h.actions.ScaleSet(set)); !slices.Equal(got, want) {
 			t.Errorf("%s labels %v, want %v", set, got, want)
 		}
@@ -521,7 +524,7 @@ func TestProbeModeIsolation(t *testing.T) {
 	if ss == nil {
 		t.Fatal("no probe- scale set")
 	}
-	if got, want := labelNames(ss), []string{"probe-" + alphaSet, "probe-alpha-local", "probe-alpha-local-amd64"}; !slices.Equal(got, want) {
+	if got, want := labelNames(ss), []string{"probe-" + alphaSet, "probe-alpha-local"}; !slices.Equal(got, want) {
 		t.Fatalf("labels %v, want %v", got, want)
 	}
 	if h.actions.ScaleSet(alphaSet) != nil || h.actions.ScaleSet("probe-"+betaSet) != nil || h.actions.ScaleSet(betaSet) != nil {
@@ -1103,17 +1106,17 @@ func TestMarkerArchitectureChangeDrainsAndStarts(t *testing.T) {
 func TestMalformedMarkerIsShown(t *testing.T) {
 	h := newHarness(t, 2, 1000, "alpha")
 	good := h.gh.repos[alphaRepo].marker
-	h.gh.repos[alphaRepo].marker = strings.Replace(good, `{`, `{"machines":["alpha"],`, 1)
+	h.gh.repos[alphaRepo].marker = strings.Replace(good, `{`, `{"arch":["x86"],`, 1)
 	h.start()
 	h.eventually("the marker's fault shown", func() bool {
 		p, ok := h.health(alphaRepo)
-		return ok && !p.Healthy && p.Unserved && p.Class == "setup" && strings.Contains(p.Reason, `invalid marker: marker machines: "alpha" must be`)
+		return ok && !p.Healthy && p.Unserved && p.Class == "setup" && strings.Contains(p.Reason, `invalid marker: marker arch: "x86" must be`)
 	})
 	if h.actions.ScaleSet(alphaSet) != nil {
 		t.Fatal("a repository with a malformed marker is served")
 	}
 	h.gh.edit(func() {
-		h.gh.repos[alphaRepo].marker = strings.Replace(good, `{`, `{"machines":["`+strings.Repeat("a", 1<<20)+`"],`, 1)
+		h.gh.repos[alphaRepo].marker = strings.Replace(good, `{`, `{"arch":["`+strings.Repeat("a", 1<<20)+`"],`, 1)
 	})
 	h.eventually("a huge value cut", func() bool {
 		p, _ := h.health(alphaRepo)

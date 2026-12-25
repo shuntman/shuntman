@@ -18,6 +18,7 @@ import (
 	"github.com/shuntman/shuntman/internal/discovery"
 	"github.com/shuntman/shuntman/internal/github"
 	"github.com/shuntman/shuntman/internal/machine"
+	"github.com/shuntman/shuntman/internal/order"
 	"github.com/shuntman/shuntman/internal/runner"
 	"github.com/shuntman/shuntman/internal/runnermount"
 	"github.com/shuntman/shuntman/internal/vm"
@@ -51,9 +52,15 @@ type project struct {
 	// no runner could take before GitHub revokes it.
 	base     sync.RWMutex
 	building atomic.Bool
-	// spillHeld: a Mac earlier in the marker's machine order has room, so
-	// the container class advertises no capacity (spill.go).
-	spillHeld atomic.Bool
+	// untied is set on the project of the jobs tied to this machine's
+	// architecture: the repository's container-class project, whose image,
+	// runner mount and variables it uses. Tied jobs have a scale set of their
+	// own because a scale set has one capacity for all its labels: the order
+	// holds the others back for an idle machine of the other architecture,
+	// which could never take these.
+	untied *project
+	// changed ends the listener's open poll (promptSession).
+	changed chan struct{}
 
 	mu     sync.Mutex
 	p      discovery.Project
@@ -94,6 +101,10 @@ type project struct {
 
 	// advertised is the capacity last given to the listener (capacity.go).
 	advertised int
+	// peers and order are what the variables last said of the machines
+	// (spill.go).
+	peers []peer
+	order order.Order
 
 	// The queued-job watch (queued.go): since when the pool has had a free
 	// slot and the project nothing waiting, when GitHub was last asked, the
@@ -117,17 +128,23 @@ var errLeft = errors.New("the repository is no longer served")
 // notPrivate is the reason of a project whose repository turned public.
 const notPrivate = "the repository is no longer private: its runners are refused and its containers removed"
 
-func newProject(s *Supervisor, life context.Context, p discovery.Project, docker bool) *project {
+// newProject is p's project of class: "", dockerKey or tiedKey. The caller
+// holds s.mu.
+func newProject(s *Supervisor, life context.Context, p discovery.Project, class string) *project {
+	docker := class == dockerKey
 	prefix := ""
 	if s.cfg.Probe {
 		prefix = "probe-"
 	}
 	set, key, slots := prefix+p.Identity, p.Repo, s.slots
-	// The container class takes jobs of any architecture (<identity>-local)
-	// and those tied to this machine's (<identity>-local-<arch>).
-	labels := []string{set + "-local", set + "-local-" + s.arch}
+	labels := []string{set + "-local"}
 	var remover runner.ContainerRemover = s.deps.Docker
-	if docker {
+	var untied *project
+	switch class {
+	case tiedKey:
+		set += "-local-" + s.arch
+		key, labels, untied = p.Repo+tiedKey, []string{set}, s.projects[p.Repo]
+	case dockerKey:
 		set, key, slots, remover = p.Identity+"-docker", p.Repo+dockerKey, s.vmSlots, vmRemover{s.deps.VM}
 		labels = []string{set}
 	}
@@ -149,7 +166,32 @@ func newProject(s *Supervisor, life context.Context, p discovery.Project, docker
 		done:     make(chan struct{}),
 		p:        p,
 		reason:   "starting",
+		untied:   untied,
+		changed:  make(chan struct{}, 1),
 	}
+}
+
+// owner names the project on its containers, so that a survivor counts for
+// the scale set whose job it runs.
+func (pr *project) owner() string {
+	if pr.untied != nil {
+		return pr.labels[1]
+	}
+	return pr.identity
+}
+
+// awaitUntied waits until the untied project is set up: its image and runner
+// mount are this one's.
+func (pr *project) awaitUntied() error {
+	for pr.untied.getScaler() == nil {
+		if pr.untied.isFailed() {
+			return errors.New("the repository's project cannot be served")
+		}
+		if !pr.sleep(time.Second) {
+			return pr.ctx.Err()
+		}
+	}
+	return nil
 }
 
 // run sets the project up, then keeps a listener on an open session until
@@ -225,6 +267,10 @@ func (pr *project) setup() error {
 		pr.mu.Lock()
 		pr.img = img
 		pr.mu.Unlock()
+	} else if pr.untied != nil {
+		if err := pr.awaitUntied(); err != nil {
+			return err
+		}
 	} else if err := pr.ensureImage(p); err != nil {
 		return err
 	}
@@ -235,7 +281,7 @@ func (pr *project) setup() error {
 	if err != nil {
 		return err
 	}
-	start, survivors := pr.start, func() int { return s.survivorsOf(pr.identity) }
+	start, survivors := pr.start, func() int { return s.survivorsOf(pr.owner()) }
 	var waker runner.Waker = runner.ContainerWaker{Docker: s.deps.Docker}
 	var gate *admit.Gate
 	var admitter runner.Admitter // a nil *admit.Gate would be a non-nil Admitter
@@ -462,7 +508,7 @@ func (pr *project) serveOnce() error {
 	if pr.draining || pr.s.asleep.Load() {
 		maxRunners = 0
 	}
-	l, err := listener.New(sess, listener.Config{ScaleSetID: pr.scaleSetID, MaxRunners: maxRunners, Logger: slog.New(dropPoll(pr.log.With("component", "listener").Handler()))})
+	l, err := listener.New(promptSession{sess, pr}, listener.Config{ScaleSetID: pr.scaleSetID, MaxRunners: maxRunners, Logger: slog.New(dropPoll(pr.log.With("component", "listener").Handler()))})
 	if err == nil {
 		pr.listener, pr.up, pr.reason = l, true, ""
 		pr.advertised = maxRunners
@@ -590,15 +636,19 @@ func (pr *project) currentID() int {
 // start is the scaler's Start: one runner container in the project's image
 // with the project's runner mount, labelled with the project.
 func (pr *project) start(ctx context.Context, name, jit string, park bool) error {
-	pr.mu.Lock()
-	img, m := pr.img, pr.mount
-	pr.mu.Unlock()
+	src := pr
+	if pr.untied != nil {
+		src = pr.untied
+	}
+	src.mu.Lock()
+	img, m := src.img, src.mount
+	src.mu.Unlock()
 	_, err := runner.StartRunner(ctx, pr.s.deps.Docker, runner.ContainerSpec{
 		Image:    img.Ref,
 		User:     img.User,
 		Name:     name,
 		Instance: pr.s.instance,
-		Project:  pr.identity,
+		Project:  pr.owner(),
 		Mount:    m.Spec,
 		JIT:      jit,
 		CPUs:     pr.s.cpusPerJob(),
@@ -626,7 +676,7 @@ func heldBack(newest, ref, kept string, err error) string {
 // later preflight with the newest mount passes (the next release check, or
 // the next image refresh).
 func (pr *project) adopt(m runnermount.Mount) {
-	if pr.docker {
+	if pr.docker || pr.untied != nil {
 		return // a new runner release changes the base's key: the next refresh rebuilds it
 	}
 	pr.mu.Lock()
@@ -731,7 +781,7 @@ func (pr *project) resetNoJobLocked() {
 func (pr *project) claimRefresh() bool {
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
-	if pr.refreshing || pr.draining || pr.failed || pr.scaler == nil {
+	if pr.untied != nil || pr.refreshing || pr.draining || pr.failed || pr.scaler == nil {
 		return false
 	}
 	pr.refreshing = true
@@ -816,7 +866,7 @@ func (pr *project) drain(life context.Context, deadline time.Time) bool {
 	pr.removeLeft(post)
 	public := pr.isPublic()
 	if public && !pr.docker {
-		pr.s.removeSurvivors(post, pr.identity)
+		pr.s.removeSurvivors(post, pr.owner())
 	}
 	held := pr.closeSession(post)
 	if !held && pr.mayReopen() {
@@ -1037,6 +1087,20 @@ func (pr *project) health() ProjectHealth {
 			h.Healthy, h.Class = false, "runners"
 			h.Reason = fmt.Sprintf("%d runners in a row went away without starting a job: the image or the runner is broken; this clears on the next job or passed preflight", n)
 		}
+	}
+	return h
+}
+
+// withTied is the repository's health with its tied jobs' project, which
+// Snapshot does not list on its own: healthy only when both are.
+func (h ProjectHealth) withTied(tied ProjectHealth) ProjectHealth {
+	if h.Healthy && !tied.Healthy {
+		h.Healthy, h.Class, h.Reason = false, tied.Class, "jobs tied to an architecture: "+tied.Reason
+	}
+	if h.Robosled != nil && tied.Robosled != nil {
+		h.Robosled.Parked += tied.Robosled.Parked
+		h.Robosled.Held += tied.Robosled.Held
+		h.Robosled.Unbudgeted += tied.Robosled.Unbudgeted
 	}
 	return h
 }

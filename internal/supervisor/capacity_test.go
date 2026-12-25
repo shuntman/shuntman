@@ -121,3 +121,23 @@ func TestCapacityIsZeroWhileAsleep(t *testing.T) {
 	h.sup.SetAwake(true)
 	h.eventually("awake again", is("2", "1"))
 }
+
+// A change of the capacity reaches GitHub at once, not when the open poll
+// returns, and the listener goes on: a job assigned after it is taken. Mutation:
+// the session without promptSession.
+func TestCapacityChangeEndsTheOpenPoll(t *testing.T) {
+	h := newHarness(t, 2, 1000, "alpha")
+	h.actions.HoldPolls(time.Minute)
+	h.start()
+	is := func(want string) func() bool { return func() bool { return h.actions.Capacity(alphaSet) == want } }
+	h.eventually("awake", is("2"))
+	h.sup.SetAwake(false)
+	h.eventually("asleep", is("0"))
+	h.sup.SetAwake(true)
+	h.eventually("awake again", is("2"))
+	h.actions.Assign(alphaSet, 1)
+	h.eventually("a runner", func() bool { return len(h.docker.runners(h.imageOf("alpha"))) == 1 })
+	if h.logged("the listener stopped") {
+		t.Error("ending the poll stopped the listener")
+	}
+}
