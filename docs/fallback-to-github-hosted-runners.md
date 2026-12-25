@@ -2,8 +2,12 @@
 
 GitHub Actions has no setting for this. While your machine is off, a job for its label waits in the
 queue, and after 24 hours it
-[fails](https://docs.github.com/en/actions/reference/runners/self-hosted-runners). To fall back, a
-short first job has to look whether the machine is there and hand the right label to the other jobs.
+[fails](https://docs.github.com/en/actions/reference/runners/self-hosted-runners). To fall back, the
+workflow has to find out whether the machine is there before it places the jobs. A short first job can
+look and hand the right label to the others. That works with any runner, and this page shows it.
+
+With shuntman's own pool, `runs-on` can also read the machines' heartbeats itself, without that job and
+with fewer guarantees: [Run with no hosted job](routing.md#run-with-no-hosted-job).
 
 ## What does not work
 
@@ -52,15 +56,24 @@ On the machine, run [`route/heartbeat.sh`](../route/heartbeat.sh) every two minu
 cron. The header of the script has an example of both, and says which token it needs:
 
 ```sh
-route/heartbeat.sh --repo OWNER/NAME --machine MYMAC --slots 2 --arch arm64 --check 'pgrep -f Runner.Listener >/dev/null'
+route/heartbeat.sh --repo OWNER/NAME --machine MYMAC --slots 2 --arch arm64 --check 'pgrep -f "[R]unner.Listener" >/dev/null'
 ```
 
-If the command after `--check` fails, nothing is written. Here that is the case when GitHub's runner is
-not running.
+If the command after `--check` fails, nothing is written. Here that is the case when no runner of
+GitHub's is running on the machine. Keep the brackets: without them, `pgrep` on Linux finds the
+heartbeat's own command line and always succeeds. With several runners on one machine, put the folder of
+this one into the pattern, such as `"[r]unner-alpha/bin/Runner.Listener"`.
 
-In the workflow, put this step into the `route` job:
+The workflow:
 
 ```yaml
+jobs:
+  route:
+    runs-on: ubuntu-slim
+    outputs:
+      label: ${{ steps.route.outputs.label }}
+      skip: ${{ steps.route.outputs.skip }}
+    steps:
       - id: route
         uses: shuntman/shuntman/route@<40-hex sha>
         with:
@@ -69,9 +82,16 @@ In the workflow, put this step into the `route` job:
           local-label: my-mac
           hosted-label: ubuntu-24.04-arm
           hosted-shards: 1
+  test:
+    needs: route
+    if: needs.route.outputs.skip != 'true'
+    runs-on: ${{ needs.route.outputs.label }}
+    steps:
+      - run: echo "on $RUNNER_NAME"
 ```
 
-- `identity` is the repository's name in small letters, `local-label` the label of your runner.
+- `identity` is the repository's name in small letters, with every run of other characters than
+  `a-z` and `0-9` turned into one `-`, and none at the ends: `My_Repo.js` becomes `my-repo-js`. `local-label` is the label of your runner.
 - `hosted-label` is GitHub's. `ubuntu-24.04-arm` matches an Apple silicon Mac, `ubuntu-24.04` a PC.
 - `<40-hex sha>` is the commit of the latest release. [How to look it up](routing.md#routing).
 
@@ -87,13 +107,13 @@ to pass. Each job runs in a container of its own. The [Quick Start](../README.md
 
 ## When you do not want GitHub's runners
 
-The input `fallback` decides what happens while no machine is there:
+The input `fallback` of the `route` step decides what happens while no machine is there:
 
 | `fallback` | The jobs |
 |---|---|
 | `hosted` (the default) | run on GitHub's runners |
 | `wait` | wait for a machine of yours, 24 hours at most |
-| `skip` | can be skipped: the output `skip` is `true`, and you put `if: needs.route.outputs.skip != 'true'` on them |
+| `skip` | are skipped, if they have the `if:` line of the workflow above and the `route` job passes `skip` on, as it does there. If either is missing, they run on GitHub's runners |
 
 `mode: hosted` sends everything to GitHub, for instance while you repair the machine.
 

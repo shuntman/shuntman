@@ -25,7 +25,8 @@ mkdir ~/runner-alpha && cd ~/runner-alpha     # then the commands that GitHub sh
 mkdir ~/runner-beta && cd ~/runner-beta       # then those for beta
 ```
 
-`./svc.sh install` and `./svc.sh start` in each folder make it a service.
+`./svc.sh install` and `./svc.sh start` in each folder make it a service on a Mac. On Linux it is
+`sudo ./svc.sh install` and `sudo ./svc.sh start`.
 
 - Every runner takes one job at a time, whatever the others do. Four of them can start four builds at
   once on a machine that has memory for two.
