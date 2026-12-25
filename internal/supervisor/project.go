@@ -75,10 +75,11 @@ type project struct {
 	// gate is the project's robosled gate, its scalers' Admit: always for the
 	// docker class, and for the container class when robosled is installed.
 	gate *admit.Gate
-	// peers and order are what the variables last said of the machines
-	// (spill.go).
-	peers []peer
-	order order.Order
+	// peers and order are what the variables last said of the machines, and
+	// orderErr why the order set here may not be among them (spill.go).
+	peers    []peer
+	order    order.Order
+	orderErr string
 
 	// The queued-job watch (queued.go): since when the pool has had a free
 	// slot and the project nothing waiting, when GitHub was last asked, the
@@ -1122,7 +1123,7 @@ func (pr *project) health() ProjectHealth {
 	default:
 		h.Healthy = true
 	}
-	h.Stuck = slices.Clone(pr.stuck)
+	h.Stuck, h.OrderError = slices.Clone(pr.stuck), pr.orderErr
 	elsewhere, age := pr.elsewhere, pr.s.deps.Clock.Now().Sub(pr.lookedAt)
 	gate := pr.gate
 	pr.mu.Unlock()

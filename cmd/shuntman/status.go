@@ -163,6 +163,9 @@ func formatStatus(s supervisor.Snapshot, goos string) string {
 		if p.Robosled != nil {
 			fmt.Fprintf(&b, "    robosled: %s\n", robosledLine(*p.Robosled))
 		}
+		if p.OrderError != "" {
+			fmt.Fprintf(&b, "    %s\n", clean(p.OrderError))
+		}
 		if e := p.Elsewhere; e != nil {
 			fmt.Fprintf(&b, "    a job that was waiting %s ago needs %s (%s), which this machine does not serve\n", time.Duration(e.SeenS)*time.Second, clean(e.Arch), clean(e.Label))
 		}

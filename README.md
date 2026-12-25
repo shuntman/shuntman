@@ -399,7 +399,9 @@ With several machines, `shuntman order BETA ALPHA` on any one of them sets which
 repository it serves (heartbeat machine names; one it does not list comes after the listed ones, by name).
 `shuntman order` prints the order set there, `shuntman order --clear` removes it, and the latest order set on
 any machine wins. The pool publishes it in the repository variable `SHUNTMAN_ORDER`, and every machine reads
-the variables once a minute. A machine takes no new container job while an earlier one, of either
+the variables once a minute; until they all have read a new order, two machines can each leave a job to the
+other, for up to about a minute. No machine follows an order in a repository it could not be published to, and
+`shuntman status` says why. A machine takes no new container job while an earlier one, of either
 architecture, has a free slot and a heartbeat at most 150 seconds old; with
 [robosled](docs/runbook.md#robosled), it also takes no more jobs than its memory holds while any other machine
 has room, with an order or without. Jobs tied to an architecture wait only for machines of that architecture.

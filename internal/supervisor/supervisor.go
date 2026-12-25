@@ -318,7 +318,7 @@ type Snapshot struct {
 	*Fleet
 	// Redacted is set on the body /healthz serves without the pool's token:
 	// each reason is cut to its Class, and images, stuck jobs, NoNewJobs and
-	// Elsewhere are left out.
+	// Elsewhere are left out, and OrderError too.
 	Redacted bool `json:"redacted,omitempty"`
 }
 
@@ -350,6 +350,10 @@ type ProjectHealth struct {
 	// Stuck is the jobs the queued-job watch reports (queued.go); absent
 	// when there are none.
 	Stuck []StuckJob `json:"stuck,omitempty"`
+	// OrderError says why the machine order set here is not known to be in the
+	// repository, where every machine reads it. The health body without the token
+	// leaves it out.
+	OrderError string `json:"order_error,omitempty"`
 	// Elsewhere is a queued job only a machine of another architecture can take;
 	// absent when none was seen lately.
 	Elsewhere *ElsewhereJob `json:"waiting_elsewhere,omitempty"`
@@ -907,6 +911,12 @@ func (s *Supervisor) discover(ctx, life context.Context) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// An errored repository keeps its entry, as a project of it stays.
+	for repo, err := range s.invalid {
+		if res.Errored[repo] != nil {
+			res.Invalid[repo] = err
+		}
+	}
 	s.invalid = res.Invalid
 	for repo, why := range s.excluded {
 		if res.Errored[repo] != nil {
