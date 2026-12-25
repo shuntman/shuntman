@@ -331,26 +331,31 @@ func TestEntrypointNeverStartsWithAnInheritedJitVariable(t *testing.T) {
 }
 
 // The runner reads its input variables without regard to case. In its root it
-// reads its settings and credentials from files that start with a dot, a
-// .runner_migrated before the pool's .runner, and sets every line of a .env over
-// its environment. So none of these may survive from the image; its work folder,
-// where a tool cache can be, does. Mutations: unsetting only the name in
-// capitals; removing the .env alone; removing the whole root.
+// reads a .runner_migrated before the pool's .runner, its credentials the same
+// way, and sets every line of a .env over its environment. None of these may
+// survive from the image, whatever shell options it sets; what else it keeps
+// there does, also a folder that cannot be emptied. Mutations: unsetting only the
+// name in capitals; leaving one file out; removing every name with a dot.
 func TestEntrypointDropsAConfigurationTheImageHolds(t *testing.T) {
 	r := newRig(t)
-	tool := filepath.Join(r.root, "_work", "_tool")
-	for _, d := range []string{tool, filepath.Join(r.root, ".old")} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+	old := []string{".env", ".runner", ".runner_migrated", ".credentials", ".credentials_migrated", ".credentials_rsaparams", ".service", ".path"}
+	kept := []string{".setup_info", ".cache/root", "_work/_tool"}
+	for _, name := range append(old, kept...) {
+		p := filepath.Join(r.root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		r.write(p, "ACTIONS_RUNNER_INPUT_JITCONFIG=old\n", 0o644)
 	}
-	for _, name := range []string{".env", ".runner", ".runner_migrated", ".credentials_migrated", "..old", "_work/_tool/node"} {
-		r.write(filepath.Join(r.root, name), "ACTIONS_RUNNER_INPUT_JITCONFIG=old\n", 0o644)
-	}
-	cmd := r.cmd(jitSecret + "\n")
-	cmd.Env = append(cmd.Env, "actions_runner_input_jitconfig=old", "Actions_Runner_Input_JitConfig=old", "ACTIONS_RUNNER_INPUT_OTHER=kept", "STUB_EXIT_NOW=0")
-	if err := cmd.Run(); err != nil {
+	cache := filepath.Join(r.root, ".cache")
+	if err := os.Chmod(cache, 0o555); err != nil {
 		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cache, 0o755) })
+	cmd := r.cmd(jitSecret + "\n")
+	cmd.Env = append(cmd.Env, "SHELLOPTS=noglob", "actions_runner_input_jitconfig=old", "Actions_Runner_Input_JitConfig=old", "ACTIONS_RUNNER_INPUT_OTHER=kept", "STUB_EXIT_NOW=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
 	}
 	r.onlyInTheVariable()
 	env := r.read("env")
@@ -360,11 +365,35 @@ func TestEntrypointDropsAConfigurationTheImageHolds(t *testing.T) {
 	if !strings.Contains(env, "ACTIONS_RUNNER_INPUT_OTHER=kept\n") {
 		t.Error("another variable of the image is gone")
 	}
-	if left, _ := filepath.Glob(filepath.Join(r.root, ".*")); len(left) != 0 {
-		t.Errorf("the image's %q are still beside the runner", left)
+	for _, name := range old {
+		if _, err := os.Lstat(filepath.Join(r.root, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the image's %s is still beside the runner (%v)", name, err)
+		}
 	}
-	if _, err := os.Stat(filepath.Join(tool, "node")); err != nil {
-		t.Errorf("the image's tool cache is gone: %v", err)
+	for _, name := range kept {
+		if _, err := os.Stat(filepath.Join(r.root, name)); err != nil {
+			t.Errorf("the image's own file is gone: %v", err)
+		}
+	}
+}
+
+// A file that would decide who the runner is and cannot be removed stops the
+// start, by name; another does not. Mutations: starting anyway; stopping for
+// every file.
+func TestEntrypointStopsForAnOldRunnerItCannotRemove(t *testing.T) {
+	for name, code := range map[string]int{".runner_migrated": 2, ".env": 2, ".path": 0} {
+		r := newRig(t)
+		r.write(filepath.Join(r.bin, "rm"), "#!/bin/sh\nexit 1\n", 0o755)
+		if err := os.MkdirAll(r.root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		r.write(filepath.Join(r.root, name), "old\n", 0o644)
+		cmd := r.cmd(jitSecret + "\n")
+		cmd.Env = append(cmd.Env, "STUB_EXIT_NOW=0")
+		out, err := cmd.CombinedOutput()
+		if got := exitCode(t, err); got != code || (r.read("env") != "") != (code == 0) || strings.Contains(string(out), name+" cannot be removed") != (code == 2) {
+			t.Errorf("%s: exit %d, runner started %v, output %q; want exit %d", name, got, r.read("env") != "", out, code)
+		}
 	}
 }
 

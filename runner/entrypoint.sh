@@ -70,15 +70,27 @@ fi
 
 # 2. A writable runner root. cp -a keeps modes and symlinks; failing to keep
 # the owner is not an error for a non-root user. The root's own mode is copied
-# too, so make it writable for the owner again. Whatever the runner reads in its
-# root about itself (settings, credentials, a .env it sets over its environment)
-# is in a file that starts with a dot, so those the image left there go first.
+# too, so make it writable for the owner again.
+#
+# The runner's own files the image left there go first, by the names its source
+# reads (HostContext.GetConfigFile and Program.cs, v2.339.1). The first six decide
+# who the runner is: it reads the migrated ones before those of the pool's
+# configuration, and sets a .env over its environment. If one of them stays, the
+# start stops. .setup_info, a text for the job's log, is the image's to give.
 if [ ! -d "$mount_dir" ]; then
 	echo "shuntman: runner tree $mount_dir not found" >&2
 	exit 2
 fi
 mkdir -p "$root_dir"
-rm -rf "$root_dir"/.[!.]* "$root_dir"/..?*
+for old in .env .runner .runner_migrated .credentials .credentials_migrated .credentials_rsaparams; do
+	if ! rm -f "$root_dir/$old" 2>/dev/null && [ -f "$root_dir/$old" ]; then
+		echo "shuntman: the image's $root_dir/$old cannot be removed, and the runner would read it as its own; delete it in the image" >&2
+		exit 2
+	fi
+done
+for old in .credential_store .service .certificates .options .path; do
+	rm -f "$root_dir/$old" 2>/dev/null || true
+done
 cp -a "$mount_dir"/. "$root_dir"/
 chmod u+w "$root_dir"
 
