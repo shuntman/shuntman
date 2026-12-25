@@ -42,6 +42,11 @@ func VarMachine(key string) (string, bool) {
 const (
 	MaxAge   = 300
 	MaxAhead = 30
+	// Withdrawn is the epoch of a heartbeat taken back: a machine that cannot
+	// start jobs any more, such as one going to sleep, writes
+	// Value(Withdrawn, slots, 0, arch), "0 <slots> 0 <arch>", rather than
+	// leave its last one to grow old. No reader takes it as fresh.
+	Withdrawn = 0
 )
 
 // Fresh reports whether a heartbeat written at epoch is fresh at now, both in

@@ -135,7 +135,8 @@ func (pr *project) capacity() int {
 	return min(pr.slots.Free()+own, pr.slots.Cap())
 }
 
-// advertise gives pr's listener its capacity, 0 while it drains.
+// advertise gives pr's listener its capacity, 0 while it drains or the
+// machine sleeps (SetAwake).
 func (pr *project) advertise() {
 	c := pr.capacity()
 	pr.mu.Lock()
@@ -143,7 +144,7 @@ func (pr *project) advertise() {
 	if pr.listener == nil {
 		return
 	}
-	if pr.draining {
+	if pr.draining || pr.s.asleep.Load() {
 		c = 0
 	}
 	if c != pr.advertised {

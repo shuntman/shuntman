@@ -459,7 +459,7 @@ func (pr *project) serveOnce() error {
 	}
 	maxRunners := pr.capacity()
 	pr.mu.Lock()
-	if pr.draining {
+	if pr.draining || pr.s.asleep.Load() {
 		maxRunners = 0
 	}
 	l, err := listener.New(sess, listener.Config{ScaleSetID: pr.scaleSetID, MaxRunners: maxRunners, Logger: slog.New(dropPoll(pr.log.With("component", "listener").Handler()))})

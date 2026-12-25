@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -391,6 +392,8 @@ type Supervisor struct {
 	// admitsAt for none (readAdmits).
 	admitsMiB int64
 	admitsAt  time.Time
+	// asleep: the machine is going to sleep or has not fully woken (SetAwake).
+	asleep atomic.Bool
 	// vmLeak is set when a docker VM may still run (a delete, or the start-up
 	// sweep, failed): no docker VM starts until a restart.
 	vmLeak string
@@ -958,6 +961,15 @@ func (s *Supervisor) requestDrain(pr *project) {
 func (s *Supervisor) goLocked(f func(), ok bool) {
 	if ok {
 		s.wg.Go(f)
+	}
+}
+
+// SetAwake tells the pool whether the machine is awake; it is until told
+// otherwise. While it is not, every project advertises a capacity of 0, so
+// GitHub assigns it no job; the jobs already here go on. It does not block.
+func (s *Supervisor) SetAwake(awake bool) {
+	if s.asleep.Swap(!awake) == awake {
+		s.requestCapacity()
 	}
 }
 

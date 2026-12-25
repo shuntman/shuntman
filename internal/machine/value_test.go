@@ -55,3 +55,15 @@ func TestParseValue(t *testing.T) {
 		}
 	}
 }
+
+// A withdrawn heartbeat keeps the one shape every reader parses, and is never
+// fresh. Mutation: Withdrawn as the current time.
+func TestWithdrawnHeartbeat(t *testing.T) {
+	v, ok := Value(Withdrawn, 4, 0, "arm64")
+	if !ok || v != "0 4 0 arm64" {
+		t.Fatalf("Value = %q, %v", v, ok)
+	}
+	if epoch, _, _, _, ok := ParseValue(v); !ok || Fresh(epoch, 1_800_000_000) {
+		t.Fatalf("%q parses %v and reads as fresh", v, ok)
+	}
+}
