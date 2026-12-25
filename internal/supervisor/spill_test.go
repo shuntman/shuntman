@@ -210,6 +210,25 @@ func TestTiedJobsWaitForNoOtherArchitecture(t *testing.T) {
 	h.advertises(alphaTiedSet, "1") // its own runner, nothing new
 }
 
+// While the tied listener alone is down the repository is unhealthy, and its
+// heartbeat withdrawn; it is healthy again as soon as that listener is back.
+// Mutations: the health of the first scale set alone; a scale set that stays
+// down once it was.
+func TestTheTiedListenerDownAndBack(t *testing.T) {
+	h := spillHarness(t, 1000)
+	h.start()
+	h.eventually("alpha healthy", func() bool { return h.healthy(alphaRepo) })
+	release := h.actions.GateSessions()
+	defer release() // a failure must not leave the pool waiting
+	h.actions.RemoveScaleSet(alphaTiedSet)
+	h.eventually("alpha unhealthy", func() bool { return !h.healthy(alphaRepo) })
+	if !h.actions.SessionOpen(alphaSet) {
+		t.Fatal("the other listener is down too")
+	}
+	release()
+	h.eventually("alpha healthy again", func() bool { return h.healthy(alphaRepo) })
+}
+
 // The tied jobs of a repository served again after a gap run in its image of now.
 // Mutation: a tied scale set that outlives the project it was made with.
 func TestTiedJobsFollowTheRepositoryServedAgain(t *testing.T) {
