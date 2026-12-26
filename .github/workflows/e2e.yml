@@ -38,7 +38,13 @@ jobs:
           go-version: stable
       - name: Build
         run: |
-          go build -o "$RUNNER_TEMP/shuntman" ./cmd/shuntman
+          # The repository's own machines may have an order there, and this machine, not in it, would leave
+          # them its jobs. So this binary reads the order from a variable that nobody sets. An overlay
+          # leaves the checkout, and the revision in the binary, clean.
+          sed 's/"SHUNTMAN_ORDER"/"SHUNTMAN_ORDER_E2E"/' internal/order/order.go > "$RUNNER_TEMP/order.go"
+          [ "$(diff internal/order/order.go "$RUNNER_TEMP/order.go" | grep -c '^>')" = 1 ] || { echo "::error::the order's variable is not where it was"; exit 1; }
+          jq -n --arg from "$PWD/internal/order/order.go" --arg to "$RUNNER_TEMP/order.go" '{Replace: {($from): $to}}' > "$RUNNER_TEMP/overlay.json"
+          go build -overlay "$RUNNER_TEMP/overlay.json" -o "$RUNNER_TEMP/shuntman" ./cmd/shuntman
           read -r ver rev < <("$RUNNER_TEMP/shuntman" version)
           echo "built $ver $rev on $(uname -m), $(docker version --format 'Docker {{.Server.Version}}')" | tee -a "$GITHUB_STEP_SUMMARY"
           [[ $GITHUB_SHA == "$rev"* ]] || { echo "::error::built $rev, not $GITHUB_SHA"; exit 1; }
