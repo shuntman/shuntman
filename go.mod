@@ -10,8 +10,8 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/moby/docker-image-spec v1.3.1
-	github.com/moby/moby/api v1.57.0
-	github.com/moby/moby/client v0.6.3
+	github.com/moby/moby/api v1.57.1
+	github.com/moby/moby/client v0.6.4
 	github.com/opencontainers/image-spec v1.1.1
 	golang.org/x/sys v0.51.0
 )
