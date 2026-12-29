@@ -133,6 +133,58 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/real-docker-tests.sh
 
+  docker-class:
+    # One real docker-class job on a GitHub-hosted Ubuntu runner: /dev/kvm,
+    # Lima and QEMU, then the smoke test that builds a base, runs its provision
+    # script as root and runs a job in a clone with Docker of its own
+    # (internal/vm/vm_real_test.go).
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.prose != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - name: Lima and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ovmf qemu-system-x86 qemu-utils
+          curl -fsSL https://github.com/lima-vm/lima/releases/download/v2.3.1/lima-2.3.1-Linux-x86_64.tar.gz -o "$RUNNER_TEMP/lima.tar.gz"
+          echo "7689effbf7725295236084c620d8f6c53e3a5a8d262f14c92fd2e19459e51f13  $RUNNER_TEMP/lima.tar.gz" | sha256sum -c -
+          sudo tar -C /usr/local -xzf "$RUNNER_TEMP/lima.tar.gz"
+          limactl --version
+          qemu-system-x86_64 --version | head -n 1
+      - name: Set up KVM and build the VM test
+        # Use sg to pick up the new group without a fresh login.
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::/dev/kvm is missing; this runner cannot host a docker-class VM"
+            exit 1
+          fi
+          sudo usermod -aG kvm "$(id -un)"
+          if ! sg kvm -c 'test -r /dev/kvm && test -w /dev/kvm'; then
+            echo "::error::QEMU needs read and write access to /dev/kvm"
+            exit 1
+          fi
+          go test -tags lima -c -o "$RUNNER_TEMP/vm.test" ./internal/vm/
+      - name: A docker-class job
+        # Lima normally mirrors the host user. Reserve runner (UID 1001)
+        # for BuildBase by giving Lima a separate login inside the guest.
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          LIMA_HOME="$(mktemp -d)"
+          export LIMA_HOME
+          mkdir "$LIMA_HOME/_config"
+          printf '%s\n' 'user:' '  name: limaci' '  uid: 2000' > "$LIMA_HOME/_config/override.yaml"
+          sg kvm -c 'exec ./vm.test -test.timeout=20m -test.v'
+
   deny-list:
     # Secrets are not exposed to fork pull requests, nor to runs Dependabot
     # triggers (its PRs and the pushes to its branches), so those skip this job

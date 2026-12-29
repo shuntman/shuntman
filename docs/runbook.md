@@ -411,15 +411,19 @@ A repository whose marker has a `docker` block ([docs/docker-class.md](docker-cl
 project, `<identity>-docker`, whose jobs each run in a throwaway Lima VM with a Docker daemon of their own.
 What you see and do:
 
-- **Install Lima** on every Mac that should take such jobs: `brew install lima`. A Mac without it takes no
-  docker jobs and registers no `<identity>-docker` scale set; that is no fault. Its entry stays healthy with
-  `"not_installed": true` (`shuntman status`: `not installed (no limactl)`), and the repository's container jobs
-  are served as ever. Install Lima later and the next discovery pass serves the class.
-  Upgrade the pool on every Mac before a repository commits the block: an older pool refuses the marker.
+- **Install Lima** on every host that should take such jobs. On a Mac: `brew install lima`. On Linux and
+  WSL2 (new and untested on real hosts): install Lima and QEMU, and make sure the host exposes `/dev/kvm` (nested virtualisation on in the
+  Windows VM for WSL2). A host without them takes no docker jobs and registers no `<identity>-docker` scale
+  set; that is no fault. Its entry stays healthy with `"not_installed": true` (`shuntman status`: `not
+  installed (no limactl)`, or `not served here: /dev/kvm or QEMU is not available`), and the repository's container
+  jobs are served as ever. Install Lima later and the next discovery pass serves the class; a host that
+  gains /dev/kvm needs a pool restart. The installer prints what is missing for the class on Linux and
+  WSL2, but does not make it a requirement.
+  Upgrade the pool on every host before a repository commits the block: an older pool refuses the marker.
 - **The first base build** takes several minutes (about five, with the template's image download) and
   9.4 GiB of disk. `shuntman status` shows the class as `<owner>/<repo> (docker)`, `starting` until the base
   is built. A workflow names `runs-on: <identity>-docker`; the routing action and the heartbeat do not
-  cover it, so such a job waits for a Mac that serves it and never falls back to a hosted runner.
+  cover it, so such a job waits for a host that serves it and never falls back to a hosted runner.
 - **Disk:** the pool starts no VM while the volume of `$LIMA_HOME` (else `~/.lima`) has less than 15 GiB free; the job stays
   queued, and the class shows `docker vm: not enough free disk for a docker VM: … GiB free, needs 15`.
   Free the space; the next poll starts it. Clones a killed pool left are deleted at its next start.
@@ -428,10 +432,11 @@ What you see and do:
   the next one that succeeds). One reason does not clear: a docker VM the pool could not delete (after a job,
   a failed boot, or in the start-up sweep) may still run, so the pool starts no docker VM and builds no base
   until it restarts; a drain's failed delete counts too. The runner of such a VM stays in use until then, so
-  the Mac is kept awake, and the restart's drain waits for it up to its bound. Check `limactl list`, delete
+  the host is kept awake, and the restart's drain waits for it up to its bound. Check `limactl list`, delete
   the VM by hand, then restart the pool.
 - **Rebuilding the base by hand:** delete
-  `~/Library/Application Support/shuntman/docker-base-<identity>.key`; the next discovery pass (or a
+  `~/Library/Application Support/shuntman/docker-base-<identity>.key` on macOS (or
+  `~/.local/share/shuntman/docker-base-<identity>.key` on Linux and WSL2); the next discovery pass (or a
   restart) builds it again. The base itself, `shuntman-docker-base-main-<identity>`, is protected in Lima.
 - **After the block is removed** the pool stops the class but keeps its base (about 10 GiB) and its key
   file. To reclaim them: `limactl unprotect shuntman-docker-base-main-<identity>`, `limactl delete
@@ -584,7 +589,7 @@ The fields:
 | `starting` | `true` until the pool has read Docker and prepared the runner image: `machine`, the slots and `docker` are not known before; absent otherwise |
 | `probe` | whether this is a probe run |
 | `jobs` | the cap on jobs: `max` (0: none) and `error`, `config` while the settings file is invalid, absent otherwise (see [Limiting concurrent jobs](#limiting-concurrent-jobs)) |
-| `projects` | one entry per project: `repo`, `identity`, `image`, `healthy`, a `reason` and its `class` (`starting`, `draining`, `setup`, `down`, `image`, `preflight`, `vm`, `runners`, or `arch`, which is no fault: the marker's `"arch"` leaves this machine out) when not healthy, `docker_class` on [the docker class](#the-docker-class)'s entry and `not_installed` on such an entry on a Mac without Lima (healthy: it takes no docker jobs), `no_new_jobs`, why a project that is up takes no new job on this machine, absent when it takes one and from the body served without the token (that Docker is down is said by `docker` alone), `waiting_elsewhere` (`label`, `arch`, `seen_s`), a queued job that needs an architecture this machine does not serve, seen at most 10 minutes ago (the pool looks for queued jobs [as described below](#a-job-stays-queued-on-a-free-pool)), `order_error`, why the machine order set on this machine is not known to be published for the repository, absent likewise, `stuck` when a job is queued that GitHub does not offer the pool (see [A job stays queued on a free pool](#a-job-stays-queued-on-a-free-pool)), and `robosled` on an entry with a robosled gate once the class is set up (see [robosled](#robosled)): its `state` (`idle`, `parked`, `held`, or `unbudgeted` while the budget is off, with the `reason`; the `reason` is `hold-lost` while a held runner's hold has ended before the runner), `parked` and `held` (runners parked for robosled and runners admitted), and `unbudgeted` and `last_unbudgeted` (the runners running without the budget and the last reason) |
+| `projects` | one entry per project: `repo`, `identity`, `image`, `healthy`, a `reason` and its `class` (`starting`, `draining`, `setup`, `down`, `image`, `preflight`, `vm`, `runners`, or `arch`, which is no fault: the marker's `"arch"` leaves this machine out) when not healthy, `docker_class` on [the docker class](#the-docker-class)'s entry and `not_installed` on such an entry without Lima or, on Linux and WSL2, without `/dev/kvm` or QEMU (healthy: it takes no docker jobs; `not_served` marks the KVM or QEMU case), `no_new_jobs`, why a project that is up takes no new job on this machine, absent when it takes one and from the body served without the token (that Docker is down is said by `docker` alone), `waiting_elsewhere` (`label`, `arch`, `seen_s`), a queued job that needs an architecture this machine does not serve, seen at most 10 minutes ago (the pool looks for queued jobs [as described below](#a-job-stays-queued-on-a-free-pool)), `order_error`, why the machine order set on this machine is not known to be published for the repository, absent likewise, `stuck` when a job is queued that GitHub does not offer the pool (see [A job stays queued on a free pool](#a-job-stays-queued-on-a-free-pool)), and `robosled` on an entry with a robosled gate once the class is set up (see [robosled](#robosled)): its `state` (`idle`, `parked`, `held`, or `unbudgeted` while the budget is off, with the `reason`; the `reason` is `hold-lost` while a held runner's hold has ended before the runner), `parked` and `held` (runners parked for robosled and runners admitted), and `unbudgeted` and `last_unbudgeted` (the runners running without the budget and the last reason) |
 | `order` | the latest machine order this pool has seen, `set_ms` (Unix milliseconds) and `machines`; `null` when none was ever set |
 | `machines` | every machine with a heartbeat in a served repository, this one included, in that order: `machine`, `arch`, `available`, `free` slots and `seen_unix`, the heartbeat's time |
 | `unwoken` | the runners an earlier pool left [parked](#robosled) that this one failed to wake so far, `runner` and `repo` (absent while the pool does not serve it); absent when there are none. The wake is tried again until it works. One may already run its job, so cancel the job on GitHub only if no step after `Set up runner` has begun: a parked job waits in that step |
